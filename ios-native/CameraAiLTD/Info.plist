@@ -17,9 +17,15 @@
     <key>CFBundlePackageType</key>
     <string>APPL</string>
     <key>CFBundleShortVersionString</key>
-    <string>1.0.0</string>
+    <string>$(MARKETING_VERSION)</string>
     <key>CFBundleVersion</key>
-    <string>1</string>
+    <string>$(CURRENT_PROJECT_VERSION)</string>
+    <key>LSRequiresIPhoneOS</key>
+    <true/>
+    <key>UIRequiredDeviceCapabilities</key>
+    <array>
+        <string>arm64</string>
+    </array>
     <key>UIApplicationSceneManifest</key>
     <dict>
         <key>UIApplicationSupportsMultipleScenes</key>
@@ -37,7 +43,7 @@
         <string>UIInterfaceOrientationPortrait</string>
     </array>
     <key>NSCameraUsageDescription</key>
-    <string>CameraAi.LTD cần quyền truy cập Camera để chụp ảnh ProRAW/Natural Look, quay Apple Log và hiển thị giả lập màu Fujifilm/Canon/Sony/Nikon trực tiếp.</string>
+    <string>CameraAi.LTD cần quyền truy cập Camera để chụp ảnh ProRAW/Natural Look, quay video và hiển thị giả lập màu Fujifilm/Canon/Sony/Nikon trực tiếp.</string>
     <key>NSMicrophoneUsageDescription</key>
     <string>CameraAi.LTD cần quyền Micro để quay video Audio Focus và chỉnh ảnh bằng giọng nói (Voice-to-Edit).</string>
     <key>NSLocationWhenInUseUsageDescription</key>
@@ -45,7 +51,7 @@
     <key>NSPhotoLibraryAddUsageDescription</key>
     <string>CameraAi.LTD cần quyền lưu ảnh và video vào Thư viện ảnh của iPhone.</string>
     <key>NSPhotoLibraryUsageDescription</key>
-    <string>CameraAi.LTD cần truy cập Thư viện ảnh để hiển thị Smart Roll và chỉnh sửa ảnh trong AI Studio.</string>
+    <string>CameraAi.LTD cần truy cập Thư viện ảnh để hiển thị Smart Roll và nhập ảnh vào AI Studio.</string>
     <key>NSSpeechRecognitionUsageDescription</key>
     <string>CameraAi.LTD dùng nhận diện giọng nói để hỗ trợ tính năng Voice-to-Edit.</string>
 </dict>

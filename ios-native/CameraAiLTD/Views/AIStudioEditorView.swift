@@ -1,63 +1,103 @@
 import SwiftUI
+import Photos
+
+enum ManualAdjustControl: String, CaseIterable, Identifiable {
+    case exposure = "Sáng"
+    case contrast = "Tương phản"
+    case highlights = "Vùng sáng"
+    case shadows = "Vùng tối"
+    case warmth = "Độ ấm"
+    case saturation = "Bão hòa"
+    case sharpness = "Độ nét"
+    case grain = "Hạt phim"
+    case skinSmooth = "Mịn da"
+
+    var id: String { rawValue }
+}
 
 struct AIStudioEditorView: View {
     @EnvironmentObject var app: AppCoordinator
     @Environment(\.dismiss) private var dismiss
 
     let item: CapturedPhotoItem
+    @StateObject private var voice = VoiceToEditManager()
     @State private var editState = AIStudioEditState()
-    @State private var workingImage: UIImage
+    @State private var fullResWorking: UIImage
+    @State private var previewWorking: UIImage
     @State private var renderedImage: UIImage
     @State private var activeTab: Int = 3 // Mặc định mở LÀM ĐẸP AI (Retouch) để dùng ngay Gemini/ChatGPT & kho Prompt
     @State private var selectedCategory: PromptCategory = .idPhoto
+    @State private var selectedManualControl: ManualAdjustControl = .exposure
     @State private var promptText: String = ""
     @State private var statusBanner: String?
     @State private var isProcessingAI = false
+    @State private var isSaving = false
     @State private var isComparing = false
     @State private var isDraggingDial = false
+    @State private var showEditorSettings = false
+    @State private var renderTask: Task<Void, Never>?
 
     private let amber = Color(red: 0.96, green: 0.72, blue: 0.18)
 
     init(item: CapturedPhotoItem) {
         self.item = item
-        _workingImage = State(initialValue: item.image)
-        _renderedImage = State(initialValue: item.image)
+        let cleanOrig = item.originalImage.normalizedUp()
+        let previewBase = cleanOrig.resized(maxDimension: 1400)
+        _fullResWorking = State(initialValue: cleanOrig)
+        _previewWorking = State(initialValue: previewBase)
+        _renderedImage = State(initialValue: previewBase)
         var st = AIStudioEditState()
         st.profile = item.profile
+        st.profileIntensity = 1.0
         _editState = State(initialValue: st)
     }
 
     var body: some View {
         VStack(spacing: 0) {
             // ── THANH TIÊU ĐỀ TỐI GIẢN ──
-            HStack {
-                Button { dismiss() } label: {
+            HStack(spacing: 10) {
+                Button {
+                    voice.stopListening()
+                    dismiss()
+                } label: {
                     Image(systemName: "chevron.left")
+                        .foregroundColor(.white)
                         .frame(width: 34, height: 34)
                         .background(Color.white.opacity(0.1), in: Circle())
                 }
+
                 Spacer()
+
+                Button {
+                    resetEdits()
+                } label: {
+                    Image(systemName: "arrow.counterclockwise")
+                        .foregroundColor(.white)
+                        .frame(width: 34, height: 34)
+                        .background(Color.white.opacity(0.1), in: Circle())
+                }
+
                 Button {
                     isComparing.toggle()
+                    HapticsManager.shared.dialTick(enabled: app.hapticsEnabled)
                 } label: {
                     Image(systemName: "rectangle.split.2x1")
                         .foregroundColor(isComparing ? amber : .white)
                         .frame(width: 34, height: 34)
                         .background(Color.white.opacity(0.1), in: Circle())
                 }
-                Button("Lưu") {
-                    UIImageWriteToSavedPhotosAlbum(renderedImage, nil, nil, nil)
-                    if let idx = app.capturedItems.firstIndex(where: { $0.id == item.id }) {
-                        app.capturedItems[idx].image = renderedImage
-                    }
-                    HapticsManager.shared.aiSuccess(enabled: app.hapticsEnabled)
-                    dismiss()
+
+                Button {
+                    saveFullResolution()
+                } label: {
+                    Text(isSaving ? "Đang lưu..." : "Lưu")
+                        .font(.system(size: 13, weight: .bold))
+                        .foregroundColor(.black)
+                        .padding(.horizontal, 14)
+                        .padding(.vertical, 7)
+                        .background(amber, in: Capsule())
                 }
-                .font(.system(size: 13, weight: .bold))
-                .foregroundColor(.black)
-                .padding(.horizontal, 14)
-                .padding(.vertical, 7)
-                .background(amber, in: Capsule())
+                .disabled(isSaving)
             }
             .padding(.horizontal, 14)
             .padding(.vertical, 10)
@@ -71,6 +111,22 @@ struct AIStudioEditorView: View {
                         .scaledToFit()
                         .clipShape(RoundedRectangle(cornerRadius: 16))
                         .frame(maxWidth: .infinity, maxHeight: .infinity)
+                        .onLongPressGesture(minimumDuration: 0.25, pressing: { pressing in
+                            isComparing = pressing
+                        }, perform: {})
+
+                    if isComparing {
+                        VStack {
+                            Text("ẢNH GỐC (BEFORE)")
+                                .font(.system(size: 10, weight: .heavy, design: .monospaced))
+                                .foregroundColor(.black)
+                                .padding(.horizontal, 10)
+                                .padding(.vertical, 4)
+                                .background(amber, in: Capsule())
+                                .padding(.top, 10)
+                            Spacer()
+                        }
+                    }
 
                     if editState.relightEnabled && !isComparing {
                         Circle()
@@ -82,7 +138,7 @@ struct AIStudioEditorView: View {
                                 DragGesture().onChanged { g in
                                     editState.relightX = min(1, max(0, g.location.x / max(1, geo.size.width)))
                                     editState.relightY = min(1, max(0, g.location.y / max(1, geo.size.height)))
-                                    recompute()
+                                    scheduleRecompute()
                                 }
                             )
                     }
@@ -112,30 +168,43 @@ struct AIStudioEditorView: View {
                     ScrollView(.horizontal, showsIndicators: false) {
                         HStack(spacing: 8) {
                             magicButton("Tự động tối ưu", icon: "wand.and.stars") {
-                                workingImage = AIStudioEngine.shared.autoEnhance(image: workingImage)
-                                recompute()
-                                statusBanner = "Đã tự động tối ưu ánh sáng & màu"
+                                runAutoEnhance()
                             }
                             magicButton("Đánh sáng 3D", icon: "sun.max.fill", active: editState.relightEnabled) {
                                 editState.relightEnabled.toggle()
-                                recompute()
+                                scheduleRecompute()
                                 statusBanner = editState.relightEnabled ? "Kéo quả cầu ánh sáng 3D trên ảnh" : nil
                             }
                             magicButton("Khử nhiễu & Nét", icon: "sparkles") {
                                 editState.sharpness = min(100, editState.sharpness + 18)
-                                recompute()
+                                editState.skinSmooth = min(100, max(editState.skinSmooth, 16))
+                                scheduleRecompute()
                                 statusBanner = "Đã khử nhiễu & tăng độ sắc nét"
                             }
                         }
                     }
                 } else if activeTab == 1 {
-                    // BỘ MÀU HÃNG MÁY ẢNH
+                    // BỘ MÀU HÃNG MÁY ẢNH + CƯỜNG ĐỘ 0-100%
+                    RulerDialView(
+                        label: "Cường độ màu (%)",
+                        value: Binding(
+                            get: { (editState.profileIntensity * 100).rounded() },
+                            set: { editState.profileIntensity = $0 / 100.0 }
+                        ),
+                        range: 0...100,
+                        step: 5,
+                        hapticsEnabled: app.hapticsEnabled
+                    ) {
+                        isDraggingDial = $0
+                    }
+                    .onChange(of: editState.profileIntensity) { _ in scheduleRecompute() }
+
                     ScrollView(.horizontal, showsIndicators: false) {
                         HStack(spacing: 8) {
                             ForEach(FilmProfile.catalog) { p in
                                 Button {
                                     editState.profile = p
-                                    recompute()
+                                    scheduleRecompute()
                                     HapticsManager.shared.dialTick(enabled: app.hapticsEnabled)
                                 } label: {
                                     VStack(spacing: 3) {
@@ -145,23 +214,44 @@ struct AIStudioEditorView: View {
                                     .padding(.horizontal, 10)
                                     .padding(.vertical, 8)
                                     .background(editState.profile.id == p.id ? amber.opacity(0.2) : Color.white.opacity(0.06), in: RoundedRectangle(cornerRadius: 10))
+                                    .overlay(
+                                        RoundedRectangle(cornerRadius: 10)
+                                            .stroke(editState.profile.id == p.id ? amber : Color.white.opacity(0.08), lineWidth: 1)
+                                    )
                                 }
                             }
                         }
                     }
                 } else if activeTab == 2 {
-                    // CHỈNH TAY
-                    VStack(spacing: 6) {
-                        RulerDialView(label: "Ánh sáng", value: $editState.exposure, range: -100...100, step: 2, hapticsEnabled: app.hapticsEnabled) {
-                            isDraggingDial = $0
+                    // CHỈNH TAY ĐẦY ĐỦ 9 THÔNG SỐ
+                    ScrollView(.horizontal, showsIndicators: false) {
+                        HStack(spacing: 6) {
+                            ForEach(ManualAdjustControl.allCases) { ctrl in
+                                Button {
+                                    selectedManualControl = ctrl
+                                    HapticsManager.shared.dialTick(enabled: app.hapticsEnabled)
+                                } label: {
+                                    Text(ctrl.rawValue)
+                                        .font(.system(size: 10.5, weight: .bold))
+                                        .padding(.horizontal, 10)
+                                        .padding(.vertical, 6)
+                                        .background(selectedManualControl == ctrl ? amber.opacity(0.22) : Color.white.opacity(0.06), in: Capsule())
+                                        .foregroundColor(selectedManualControl == ctrl ? amber : .white.opacity(0.78))
+                                }
+                            }
                         }
-                        .onChange(of: editState.exposure) { _ in recompute() }
-
-                        RulerDialView(label: "Độ ấm", value: $editState.warmth, range: -100...100, step: 2, hapticsEnabled: app.hapticsEnabled) {
-                            isDraggingDial = $0
-                        }
-                        .onChange(of: editState.warmth) { _ in recompute() }
                     }
+
+                    RulerDialView(
+                        label: selectedManualControl.rawValue,
+                        value: binding(for: selectedManualControl),
+                        range: range(for: selectedManualControl),
+                        step: 2,
+                        hapticsEnabled: app.hapticsEnabled
+                    ) {
+                        isDraggingDial = $0
+                    }
+                    .onChange(of: editState) { _ in scheduleRecompute() }
                 } else {
                     // LÀM ĐẸP AI (RETOUCH TÍCH HỢP GEMINI / CHATGPT & KHO PROMPT SẴN)
                     providerBar
@@ -225,7 +315,23 @@ struct AIStudioEditorView: View {
             .background(Color(white: 0.06))
         }
         .background(Color.black.ignoresSafeArea())
-        .onAppear { recompute() }
+        .onAppear { scheduleRecompute(immediate: true) }
+        .onDisappear {
+            renderTask?.cancel()
+            voice.stopListening()
+        }
+        .onChange(of: voice.transcript) { newVal in
+            if !newVal.isEmpty {
+                promptText = newVal
+            }
+        }
+        .onChange(of: voice.errorMessage) { err in
+            if let err { statusBanner = err }
+        }
+        .sheet(isPresented: $showEditorSettings) {
+            SettingsView()
+                .environmentObject(app)
+        }
     }
 
     private var providerBar: some View {
@@ -245,7 +351,7 @@ struct AIStudioEditorView: View {
             }
             Spacer()
             Button("Khóa API") {
-                app.showSettings = true
+                showEditorSettings = true
             }
             .font(.system(size: 10, weight: .bold))
             .foregroundColor(.cyan)
@@ -254,11 +360,25 @@ struct AIStudioEditorView: View {
 
     private var promptInputBar: some View {
         HStack(spacing: 8) {
-            TextField("Nhập yêu cầu sửa ảnh bằng tiếng Việt...", text: $promptText)
+            Button {
+                HapticsManager.shared.dialTick(enabled: app.hapticsEnabled)
+                voice.toggleListening { spoken in
+                    promptText = spoken
+                    runAI(prompt: spoken)
+                }
+            } label: {
+                Image(systemName: voice.isListening ? "mic.fill" : "mic")
+                    .foregroundColor(voice.isListening ? .black : amber)
+                    .frame(width: 34, height: 34)
+                    .background(voice.isListening ? Color.red : Color.white.opacity(0.08), in: Circle())
+            }
+
+            TextField(voice.isListening ? "Đang nghe tiếng Việt..." : "Nói hoặc nhập yêu cầu sửa ảnh...", text: $promptText)
                 .font(.system(size: 12))
                 .padding(.horizontal, 12)
                 .padding(.vertical, 8)
                 .background(Color.white.opacity(0.08), in: Capsule())
+
             Button {
                 runAI(prompt: promptText)
             } label: {
@@ -271,23 +391,104 @@ struct AIStudioEditorView: View {
         }
     }
 
+    private func binding(for control: ManualAdjustControl) -> Binding<Double> {
+        switch control {
+        case .exposure: return $editState.exposure
+        case .contrast: return $editState.contrast
+        case .highlights: return $editState.highlights
+        case .shadows: return $editState.shadows
+        case .warmth: return $editState.warmth
+        case .saturation: return $editState.saturation
+        case .sharpness: return $editState.sharpness
+        case .grain: return $editState.grain
+        case .skinSmooth: return $editState.skinSmooth
+        }
+    }
+
+    private func range(for control: ManualAdjustControl) -> ClosedRange<Double> {
+        switch control {
+        case .grain, .skinSmooth: return 0...100
+        default: return -100...100
+        }
+    }
+
+    private func runAutoEnhance() {
+        let baseFull = fullResWorking
+        let basePreview = previewWorking
+        statusBanner = "Đang tự động tối ưu ánh sáng & màu..."
+        Task.detached(priority: .userInitiated) {
+            let enhancedFull = AIStudioEngine.shared.autoEnhance(image: baseFull)
+            let enhancedPreview = AIStudioEngine.shared.autoEnhance(image: basePreview)
+            await MainActor.run {
+                self.fullResWorking = enhancedFull
+                self.previewWorking = enhancedPreview
+                self.scheduleRecompute(immediate: true)
+                self.statusBanner = "Đã tự động tối ưu ánh sáng & màu"
+                HapticsManager.shared.aiSuccess(enabled: self.app.hapticsEnabled)
+            }
+        }
+    }
+
+    private func resetEdits() {
+        let cleanOrig = item.originalImage.normalizedUp()
+        fullResWorking = cleanOrig
+        previewWorking = cleanOrig.resized(maxDimension: 1400)
+        var st = AIStudioEditState()
+        st.profile = item.profile
+        st.profileIntensity = 1.0
+        editState = st
+        statusBanner = "Đã khôi phục thông số gốc"
+        scheduleRecompute(immediate: true)
+        HapticsManager.shared.dialTick(enabled: app.hapticsEnabled)
+    }
+
+    private func saveFullResolution() {
+        isSaving = true
+        let baseFull = fullResWorking
+        let snapshotState = editState
+        Task.detached(priority: .userInitiated) {
+            let finalFull = AIStudioEngine.shared.renderPreview(source: baseFull, state: snapshotState)
+            PHPhotoLibrary.requestAuthorization(for: .addOnly) { status in
+                if status == .authorized || status == .limited {
+                    PHPhotoLibrary.shared().performChanges({
+                        PHAssetChangeRequest.creationRequestForAsset(from: finalFull)
+                    })
+                }
+            }
+            await MainActor.run {
+                if let idx = self.app.capturedItems.firstIndex(where: { $0.id == self.item.id }) {
+                    self.app.capturedItems[idx].image = finalFull
+                }
+                self.isSaving = false
+                HapticsManager.shared.aiSuccess(enabled: self.app.hapticsEnabled)
+                self.dismiss()
+            }
+        }
+    }
+
     private func runAI(prompt: String) {
         let clean = prompt.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !clean.isEmpty else { return }
         isProcessingAI = true
         statusBanner = "\(app.aiProvider.rawValue) đang xử lý ảnh..."
+        let currentImg = renderedImage
+        let currentState = editState
+        let provider = app.aiProvider
+        let gKey = app.geminiApiKey
+        let oKey = app.openaiApiKey
+
         Task {
             let (next, msg) = await AIStudioEngine.shared.executeAIRetouch(
                 prompt: clean,
-                image: renderedImage,
-                current: editState,
-                provider: app.aiProvider,
-                geminiKey: app.geminiApiKey,
-                openaiKey: app.openaiApiKey
+                image: currentImg,
+                current: currentState,
+                provider: provider,
+                geminiKey: gKey,
+                openaiKey: oKey
             )
             await MainActor.run {
                 editState = next
-                recompute()
+                scheduleRecompute(immediate: true)
                 promptText = ""
                 statusBanner = msg
                 isProcessingAI = false
@@ -322,7 +523,20 @@ struct AIStudioEditorView: View {
         }
     }
 
-    private func recompute() {
-        renderedImage = AIStudioEngine.shared.renderPreview(source: workingImage, state: editState)
+    private func scheduleRecompute(immediate: Bool = false) {
+        renderTask?.cancel()
+        let src = previewWorking
+        let stateSnapshot = editState
+        renderTask = Task.detached(priority: .userInitiated) {
+            if !immediate {
+                try? await Task.sleep(nanoseconds: 20_000_000) // 20ms coalescing
+            }
+            if Task.isCancelled { return }
+            let out = AIStudioEngine.shared.renderPreview(source: src, state: stateSnapshot)
+            if Task.isCancelled { return }
+            await MainActor.run {
+                self.renderedImage = out
+            }
+        }
     }
 }

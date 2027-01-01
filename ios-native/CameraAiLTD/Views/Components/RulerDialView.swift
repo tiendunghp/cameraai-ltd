@@ -17,7 +17,7 @@ struct RulerDialView: View {
                     .font(.system(size: 10, weight: .bold))
                     .foregroundColor(.white.opacity(0.62))
                 Spacer()
-                Text(String(format: "%.1f", value))
+                Text(step >= 1 ? String(format: "%.0f", value) : String(format: "%.1f", value))
                     .font(.system(size: 11, weight: .bold, design: .monospaced))
                     .foregroundColor(Color(red: 0.96, green: 0.72, blue: 0.18))
             }

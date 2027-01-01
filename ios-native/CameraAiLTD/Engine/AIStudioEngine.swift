@@ -2,6 +2,106 @@ import Foundation
 import UIKit
 import CoreImage
 import CoreImage.CIFilterBuiltins
+import Speech
+import AVFoundation
+
+/// On-device Vietnamese/English speech recognizer for Voice-to-Edit in AI Studio.
+@MainActor
+final class VoiceToEditManager: ObservableObject {
+    @Published var isListening = false
+    @Published var transcript = ""
+    @Published var errorMessage: String?
+
+    private let audioEngine = AVAudioEngine()
+    private var request: SFSpeechAudioBufferRecognitionRequest?
+    private var task: SFSpeechRecognitionTask?
+    private let recognizer = SFSpeechRecognizer(locale: Locale(identifier: "vi-VN")) ?? SFSpeechRecognizer()
+
+    func toggleListening(onFinalText: @escaping (String) -> Void) {
+        if isListening {
+            stopListening()
+            let final = transcript.trimmingCharacters(in: .whitespacesAndNewlines)
+            if !final.isEmpty { onFinalText(final) }
+        } else {
+            startListening(onFinalText: onFinalText)
+        }
+    }
+
+    private func startListening(onFinalText: @escaping (String) -> Void) {
+        SFSpeechRecognizer.requestAuthorization { [weak self] status in
+            Task { @MainActor in
+                guard let self else { return }
+                guard status == .authorized else {
+                    self.errorMessage = "Vui lòng cấp quyền Nhận diện giọng nói trong Cài đặt iPhone."
+                    return
+                }
+                self.beginSession(onFinalText: onFinalText)
+            }
+        }
+    }
+
+    private func beginSession(onFinalText: @escaping (String) -> Void) {
+        stopListening()
+        guard let recognizer, recognizer.isAvailable else {
+            errorMessage = "Nhận diện giọng nói hiện chưa khả dụng."
+            return
+        }
+
+        do {
+            let audioSession = AVAudioSession.sharedInstance()
+            try audioSession.setCategory(.record, mode: .measurement, options: .duckOthers)
+            try audioSession.setActive(true, options: .notifyOthersOnDeactivation)
+
+            let req = SFSpeechAudioBufferRecognitionRequest()
+            req.shouldReportPartialResults = true
+            self.request = req
+            self.transcript = ""
+            self.errorMessage = nil
+
+            let inputNode = audioEngine.inputNode
+            let format = inputNode.outputFormat(forBus: 0)
+            inputNode.removeTap(onBus: 0)
+            inputNode.installTap(onBus: 0, bufferSize: 1024, format: format) { buffer, _ in
+                req.append(buffer)
+            }
+
+            audioEngine.prepare()
+            try audioEngine.start()
+            isListening = true
+
+            task = recognizer.recognitionTask(with: req) { [weak self] result, error in
+                Task { @MainActor in
+                    guard let self else { return }
+                    if let result {
+                        self.transcript = result.bestTranscription.formattedString
+                        if result.isFinal {
+                            let final = self.transcript.trimmingCharacters(in: .whitespacesAndNewlines)
+                            self.stopListening()
+                            if !final.isEmpty { onFinalText(final) }
+                        }
+                    } else if error != nil {
+                        self.stopListening()
+                    }
+                }
+            }
+        } catch {
+            errorMessage = "Không thể khởi động Micro: \(error.localizedDescription)"
+            stopListening()
+        }
+    }
+
+    func stopListening() {
+        if audioEngine.isRunning {
+            audioEngine.stop()
+            audioEngine.inputNode.removeTap(onBus: 0)
+        }
+        request?.endAudio()
+        request = nil
+        task?.cancel()
+        task = nil
+        isListening = false
+    }
+}
 
 /// Động cơ AI Studio trên iOS:
 /// - Chạy cục bộ 100% (CoreImage + Vision)
@@ -57,39 +157,66 @@ final class AIStudioEngine {
                               prompt: "Cứu ảnh chụp đêm thiếu sáng, khử nhiễu, kéo sáng vùng tối và giảm cháy sáng ở ánh đèn.")
     ]
 
-    /// Render hậu kỳ trên GPU bằng CoreImage
+    /// CoreImage fallback for applying a FilmProfile to a captured still image when Metal offscreen isn't available.
+    func applyFilmProfile(to source: UIImage, profile: FilmProfile, intensity: Double = 1.0) -> UIImage {
+        var state = AIStudioEditState()
+        state.profile = profile
+        state.profileIntensity = intensity
+        return renderPreview(source: source, state: state)
+    }
+
+    /// Render hậu kỳ trên GPU bằng CoreImage (chuẩn hóa hướng ảnh trước để tọa độ Relight 3D luôn chính xác).
     func renderPreview(source: UIImage, state: AIStudioEditState) -> UIImage {
-        guard var ciImage = CIImage(image: source) else { return source }
+        let upright = source.normalizedUp()
+        guard let baseCI = CIImage(image: upright) else { return upright }
+        var ciImage = baseCI
+        let extent = baseCI.extent
+        let pInt = max(0.0, min(1.0, state.profileIntensity))
 
         let colorControls = CIFilter.colorControls()
         colorControls.inputImage = ciImage
-        colorControls.brightness = Float((state.exposure / 100.0) * 0.28 + Double(state.profile.exposure) * 0.25)
-        colorControls.contrast = Float(1.0 + (state.contrast / 100.0) * 0.45 + Double(state.profile.contrast) * 0.45)
-        colorControls.saturation = state.profile.monochrome
-            ? 0
-            : Float(max(0, 1.0 + (state.saturation / 100.0) * 0.65 + Double(state.profile.saturation) * 0.55))
+        colorControls.brightness = Float((state.exposure / 100.0) * 0.28 + Double(state.profile.exposure) * 0.25 * pInt)
+        colorControls.contrast = Float(max(0.25, 1.0 + (state.contrast / 100.0) * 0.45 + Double(state.profile.contrast) * 0.45 * pInt))
+        if state.profile.monochrome && pInt > 0.5 {
+            colorControls.saturation = Float(max(0.0, (1.0 - pInt) * 2.0))
+        } else {
+            colorControls.saturation = Float(max(0.0, 1.0 + (state.saturation / 100.0) * 0.65 + Double(state.profile.saturation) * 0.55 * pInt))
+        }
         if let out = colorControls.outputImage { ciImage = out }
 
         let tempFilter = CIFilter.temperatureAndTint()
         tempFilter.inputImage = ciImage
-        let kelvin = 6500.0 + state.warmth * 24.0 + Double(state.profile.temperature) * 1400.0
-        tempFilter.neutral = CIVector(x: CGFloat(kelvin), y: CGFloat(state.profile.tint * 30))
+        let kelvin = 6500.0 + state.warmth * 24.0 + Double(state.profile.temperature) * 1400.0 * pInt
+        tempFilter.neutral = CIVector(x: CGFloat(kelvin), y: CGFloat(Double(state.profile.tint) * 30.0 * pInt))
         tempFilter.targetNeutral = CIVector(x: 6500, y: 0)
         if let out = tempFilter.outputImage { ciImage = out }
 
         let hs = CIFilter.highlightShadowAdjust()
         hs.inputImage = ciImage
-        hs.highlightAmount = Float(max(0, min(1, 1.0 - (state.highlights / 100.0) * 0.45)))
-        hs.shadowAmount = Float(max(-1, min(1, (state.shadows / 100.0) * 0.6 + Double(state.profile.shadows) * 0.5)))
+        hs.highlightAmount = Float(max(0.0, min(1.0, 1.0 - (state.highlights / 100.0) * 0.45 + Double(state.profile.highlights) * 0.35 * pInt)))
+        hs.shadowAmount = Float(max(-1.0, min(1.0, (state.shadows / 100.0) * 0.6 + Double(state.profile.shadows) * 0.5 * pInt)))
         if let out = hs.outputImage { ciImage = out }
 
+        // Vignette from film profile
+        let vig = Double(state.profile.vignette) * pInt
+        if vig > 0.02 {
+            let vignette = CIFilter.vignette()
+            vignette.inputImage = ciImage
+            vignette.intensity = Float(vig * 1.4)
+            vignette.radius = Float(max(extent.width, extent.height) * 0.6)
+            if let out = vignette.outputImage { ciImage = out }
+        }
+
+        // Interactive 3D AI Relighting
         if state.relightEnabled {
-            let extent = ciImage.extent
             let spot = CIFilter.radialGradient()
-            spot.center = CGPoint(x: extent.width * state.relightX, y: extent.height * (1.0 - state.relightY))
+            spot.center = CGPoint(
+                x: extent.origin.x + extent.width * state.relightX,
+                y: extent.origin.y + extent.height * (1.0 - state.relightY)
+            )
             spot.radius0 = Float(min(extent.width, extent.height) * 0.08)
             spot.radius1 = Float(max(extent.width, extent.height) * 0.72)
-            spot.color0 = CIColor(red: 1.0, green: 0.94, blue: 0.84, alpha: CGFloat(state.relightIntensity * 0.42))
+            spot.color0 = CIColor(red: 1.0, green: 0.94, blue: 0.84, alpha: CGFloat(state.relightIntensity * 0.46))
             spot.color1 = CIColor(red: 0, green: 0, blue: 0, alpha: 0)
             if let grad = spot.outputImage?.cropped(to: extent) {
                 let blend = CIFilter.softLightBlendMode()
@@ -99,26 +226,60 @@ final class AIStudioEngine {
             }
         }
 
-        let netSharp = state.sharpness - state.skinSmooth * 0.45 - state.blemishClean * 0.2
+        // Natural skin smoothing & blemish softening via subtle noise reduction
+        let smoothStrength = (state.skinSmooth * 0.65 + state.blemishClean * 0.35) / 100.0
+        if smoothStrength > 0.04 {
+            let nr = CIFilter.noiseReduction()
+            nr.inputImage = ciImage
+            nr.noiseLevel = Float(smoothStrength * 0.05)
+            nr.sharpness = Float(max(0.0, 0.4 - smoothStrength * 0.35))
+            if let out = nr.outputImage { ciImage = out }
+        }
+
+        // Crisp detail sharpness & eye brightening
+        let netSharp = state.sharpness + state.eyeBrighten * 0.25 - state.skinSmooth * 0.25
         if abs(netSharp) > 4 {
             let sharp = CIFilter.sharpenLuminance()
             sharp.inputImage = ciImage
-            sharp.sharpness = Float(netSharp / 100.0)
+            sharp.sharpness = Float(max(-0.5, min(1.5, netSharp / 100.0)))
             if let out = sharp.outputImage { ciImage = out }
         }
 
-        guard let cg = ciContext.createCGImage(ciImage, from: ciImage.extent) else { return source }
-        return UIImage(cgImage: cg, scale: source.scale, orientation: source.imageOrientation)
+        // Organic Film Grain
+        let totalGrain = max(0.0, (state.grain / 100.0) * 0.12 + Double(state.profile.grain) * 0.08 * pInt)
+        if totalGrain > 0.012, let noise = CIFilter.randomGenerator().outputImage?.cropped(to: extent) {
+            let monoNoise = CIFilter.colorMonochrome()
+            monoNoise.inputImage = noise
+            monoNoise.color = CIColor(red: 0.5, green: 0.5, blue: 0.5)
+            monoNoise.intensity = 1.0
+            if let gray = monoNoise.outputImage {
+                let alphaAdjust = CIFilter.colorMatrix()
+                alphaAdjust.inputImage = gray
+                alphaAdjust.aVector = CIVector(x: 0, y: 0, z: 0, w: CGFloat(totalGrain))
+                if let weighted = alphaAdjust.outputImage {
+                    let blend = CIFilter.softLightBlendMode()
+                    blend.inputImage = weighted
+                    blend.backgroundImage = ciImage
+                    if let out = blend.outputImage { ciImage = out }
+                }
+            }
+        }
+
+        let cropped = ciImage.cropped(to: extent)
+        guard let cg = ciContext.createCGImage(cropped, from: extent) else { return upright }
+        return UIImage(cgImage: cg, scale: 1.0, orientation: .up)
     }
 
     func autoEnhance(image: UIImage) -> UIImage {
-        guard var ciImage = CIImage(image: image) else { return image }
+        let upright = image.normalizedUp()
+        guard var ciImage = CIImage(image: upright) else { return upright }
+        let extent = ciImage.extent
         for filter in ciImage.autoAdjustmentFilters() {
             filter.setValue(ciImage, forKey: kCIInputImageKey)
             if let out = filter.outputImage { ciImage = out }
         }
-        guard let cg = ciContext.createCGImage(ciImage, from: ciImage.extent) else { return image }
-        return UIImage(cgImage: cg, scale: image.scale, orientation: image.imageOrientation)
+        guard let cg = ciContext.createCGImage(ciImage.cropped(to: extent), from: extent) else { return upright }
+        return UIImage(cgImage: cg, scale: 1.0, orientation: .up)
     }
 
     /// Gọi Google Gemini Vision / ChatGPT Vision (hoặc AI cục bộ) để Retouch ảnh theo prompt tiếng Việt
@@ -130,17 +291,34 @@ final class AIStudioEngine {
         geminiKey: String,
         openaiKey: String
     ) async -> (AIStudioEditState, String) {
-        let b64 = image.jpegData(compressionQuality: 0.65)?.base64EncodedString()
+        let smallForAPI = image.resized(maxDimension: 1024)
+        let b64 = smallForAPI.jpegData(compressionQuality: 0.72)?.base64EncodedString()
 
-        if provider == .gemini, geminiKey.trimmingCharacters(in: .whitespaces).count > 10 {
-            if let res = await callGeminiVision(prompt: prompt, base64Image: b64, apiKey: geminiKey, current: current) {
-                return res
+        if provider == .gemini {
+            let trimmedKey = geminiKey.trimmingCharacters(in: .whitespacesAndNewlines)
+            if trimmedKey.count > 10 {
+                if let res = await callGeminiVision(prompt: prompt, base64Image: b64, apiKey: trimmedKey, current: current) {
+                    return res
+                }
+                let fallback = parseLocalVietnameseCommand(prompt, current: current)
+                return (fallback.0, "Gemini lỗi kết nối -> Dùng \(fallback.1)")
+            } else {
+                let fallback = parseLocalVietnameseCommand(prompt, current: current)
+                return (fallback.0, "Chưa nhập khóa Gemini -> Dùng \(fallback.1)")
             }
         }
 
-        if provider == .openai, openaiKey.trimmingCharacters(in: .whitespaces).count > 10 {
-            if let res = await callOpenAIVision(prompt: prompt, base64Image: b64, apiKey: openaiKey, current: current) {
-                return res
+        if provider == .openai {
+            let trimmedKey = openaiKey.trimmingCharacters(in: .whitespacesAndNewlines)
+            if trimmedKey.count > 10 {
+                if let res = await callOpenAIVision(prompt: prompt, base64Image: b64, apiKey: trimmedKey, current: current) {
+                    return res
+                }
+                let fallback = parseLocalVietnameseCommand(prompt, current: current)
+                return (fallback.0, "ChatGPT lỗi kết nối -> Dùng \(fallback.1)")
+            } else {
+                let fallback = parseLocalVietnameseCommand(prompt, current: current)
+                return (fallback.0, "Chưa nhập khóa OpenAI -> Dùng \(fallback.1)")
             }
         }
 
@@ -153,11 +331,12 @@ final class AIStudioEngine {
         apiKey: String,
         current: AIStudioEditState
     ) async -> (AIStudioEditState, String)? {
-        guard let url = URL(string: "https://generativelanguage.googleapis.com/v1beta/models/gemini-2.0-flash:generateContent?key=\(apiKey)") else {
+        guard let encodedKey = apiKey.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed),
+              let url = URL(string: "https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key=\(encodedKey)") else {
             return nil
         }
         var parts: [[String: Any]] = [
-            ["text": "Trả về DUY NHẤT JSON: {\"summary\":\"tóm tắt tiếng Việt\",\"exposure\":0,\"contrast\":0,\"shadows\":0,\"highlights\":0,\"warmth\":0,\"saturation\":0,\"skinSmooth\":0,\"relightEnabled\":false}. Yêu cầu sửa ảnh: \(prompt)"]
+            ["text": "Trả về DUY NHẤT JSON (các số trong khoảng -100..100): {\"summary\":\"tóm tắt tiếng Việt ngắn\",\"exposure\":0,\"contrast\":0,\"shadows\":0,\"highlights\":0,\"warmth\":0,\"saturation\":0,\"sharpness\":0,\"skinSmooth\":0,\"relightEnabled\":false}. Yêu cầu sửa ảnh: \(prompt)"]
         ]
         if let base64Image {
             parts.append(["inline_data": ["mime_type": "image/jpeg", "data": base64Image]])
@@ -168,10 +347,12 @@ final class AIStudioEngine {
         ]
         var req = URLRequest(url: url)
         req.httpMethod = "POST"
+        req.timeoutInterval = 25
         req.setValue("application/json", forHTTPHeaderField: "Content-Type")
         req.httpBody = try? JSONSerialization.data(withJSONObject: body)
 
-        guard let (data, _) = try? await URLSession.shared.data(for: req),
+        guard let (data, response) = try? await URLSession.shared.data(for: req),
+              let http = response as? HTTPURLResponse, (200...299).contains(http.statusCode),
               let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
               let candidates = json["candidates"] as? [[String: Any]],
               let content = candidates.first?["content"] as? [String: Any],
@@ -199,17 +380,19 @@ final class AIStudioEngine {
             "model": "gpt-4o-mini",
             "response_format": ["type": "json_object"],
             "messages": [
-                ["role": "system", "content": "Trả về DUY NHẤT JSON: {\"summary\":\"tóm tắt tiếng Việt\",\"exposure\":0,\"contrast\":0,\"shadows\":0,\"highlights\":0,\"warmth\":0,\"saturation\":0,\"skinSmooth\":0,\"relightEnabled\":false}"],
+                ["role": "system", "content": "Trả về DUY NHẤT JSON (các số trong khoảng -100..100): {\"summary\":\"tóm tắt tiếng Việt ngắn\",\"exposure\":0,\"contrast\":0,\"shadows\":0,\"highlights\":0,\"warmth\":0,\"saturation\":0,\"sharpness\":0,\"skinSmooth\":0,\"relightEnabled\":false}"],
                 ["role": "user", "content": userContent]
             ]
         ]
         var req = URLRequest(url: url)
         req.httpMethod = "POST"
+        req.timeoutInterval = 25
         req.setValue("application/json", forHTTPHeaderField: "Content-Type")
         req.setValue("Bearer \(apiKey)", forHTTPHeaderField: "Authorization")
         req.httpBody = try? JSONSerialization.data(withJSONObject: body)
 
-        guard let (data, _) = try? await URLSession.shared.data(for: req),
+        guard let (data, response) = try? await URLSession.shared.data(for: req),
+              let http = response as? HTTPURLResponse, (200...299).contains(http.statusCode),
               let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
               let choices = json["choices"] as? [[String: Any]],
               let msg = choices.first?["message"] as? [String: Any],
@@ -221,15 +404,20 @@ final class AIStudioEngine {
         return applyParsedJSON(parsed, prefix: "ChatGPT", current: current)
     }
 
-    private func applyParsedJSON(_ json: [String: Any], prefix: String, current: AIStudioEditState) -> (AIStudioEditState, String) {
+    private func clampEdit(_ value: Double, min minVal: Double = -100, max maxVal: Double = 100) -> Double {
+        Swift.max(minVal, Swift.min(maxVal, value))
+    }
+
+    func applyParsedJSON(_ json: [String: Any], prefix: String, current: AIStudioEditState) -> (AIStudioEditState, String) {
         var next = current
-        if let v = json["exposure"] as? Double { next.exposure = v }
-        if let v = json["contrast"] as? Double { next.contrast = v }
-        if let v = json["shadows"] as? Double { next.shadows = v }
-        if let v = json["highlights"] as? Double { next.highlights = v }
-        if let v = json["warmth"] as? Double { next.warmth = v }
-        if let v = json["saturation"] as? Double { next.saturation = v }
-        if let v = json["skinSmooth"] as? Double { next.skinSmooth = v }
+        if let v = (json["exposure"] as? NSNumber)?.doubleValue { next.exposure = clampEdit(v) }
+        if let v = (json["contrast"] as? NSNumber)?.doubleValue { next.contrast = clampEdit(v) }
+        if let v = (json["shadows"] as? NSNumber)?.doubleValue { next.shadows = clampEdit(v) }
+        if let v = (json["highlights"] as? NSNumber)?.doubleValue { next.highlights = clampEdit(v) }
+        if let v = (json["warmth"] as? NSNumber)?.doubleValue { next.warmth = clampEdit(v) }
+        if let v = (json["saturation"] as? NSNumber)?.doubleValue { next.saturation = clampEdit(v) }
+        if let v = (json["sharpness"] as? NSNumber)?.doubleValue { next.sharpness = clampEdit(v) }
+        if let v = (json["skinSmooth"] as? NSNumber)?.doubleValue { next.skinSmooth = clampEdit(v, min: 0, max: 100) }
         if let v = json["relightEnabled"] as? Bool { next.relightEnabled = v }
         let summary = (json["summary"] as? String) ?? "Đã tối ưu ảnh"
         return (next, "\(prefix): \(summary)")
@@ -240,7 +428,7 @@ final class AIStudioEngine {
         var next = current
         var notes: [String] = []
 
-        if low.contains("chứng minh") || low.contains("ảnh thẻ") || low.contains("cccd") {
+        if low.contains("chứng minh") || low.contains("ảnh thẻ") || low.contains("cccd") || low.contains("hộ chiếu") {
             next.exposure = 16; next.shadows = 32; next.highlights = -14
             next.skinSmooth = 28; next.sharpness = 22; next.relightEnabled = true
             notes.append("Chuẩn ánh sáng ảnh thẻ")
@@ -250,17 +438,25 @@ final class AIStudioEngine {
             next.contrast = 20; next.grain = 22
             notes.append("Streetlife Classic Chrome")
         }
+        if low.contains("ricoh") || low.contains("gr positive") {
+            if let p = FilmProfile.catalog.first(where: { $0.id == "ricoh-gr-positive" }) { next.profile = p }
+            next.contrast = 26; next.sharpness = 24
+            notes.append("Ricoh GR Positive")
+        }
         if low.contains("phong cảnh") || low.contains("velvia") {
             if let p = FilmProfile.catalog.first(where: { $0.id == "fuji-velvia" }) { next.profile = p }
             next.highlights = -24; next.shadows = 22; next.saturation = 20
             notes.append("Phong cảnh HDR rực rỡ")
         }
-        if low.contains("ấm") || low.contains("hoàng hôn") {
+        if low.contains("ấm") || low.contains("hoàng hôn") || low.contains("bình minh") || low.contains("portra") {
+            if low.contains("portra"), let p = FilmProfile.catalog.first(where: { $0.id == "kodak-portra-400" }) {
+                next.profile = p
+            }
             next.warmth = min(100, current.warmth + 36)
             next.relightEnabled = true
             notes.append("Tông ấm hoàng hôn")
         }
-        if low.contains("chân dung") || low.contains("mịn da") || low.contains("canon") {
+        if low.contains("chân dung") || low.contains("mịn da") || low.contains("canon") || low.contains("hồng hào") {
             if let p = FilmProfile.catalog.first(where: { $0.id == "canon-portrait" }) { next.profile = p }
             next.skinSmooth = 45; next.eyeBrighten = 30
             notes.append("Làm đẹp da chân dung")
@@ -269,8 +465,22 @@ final class AIStudioEngine {
             if let p = FilmProfile.catalog.first(where: { $0.id == "fuji-acros" }) { next.profile = p }
             notes.append("Đen trắng ACROS")
         }
+        if low.contains("đêm") || low.contains("thiếu sáng") || low.contains("ngược sáng") || low.contains("khử nhiễu") {
+            next.shadows = min(100, max(next.shadows, 38))
+            next.highlights = min(next.highlights, -26)
+            next.exposure = min(100, next.exposure + 14)
+            next.relightEnabled = true
+            notes.append("Cứu sáng & cân bằng vùng tối")
+        }
+        if low.contains("đồ ăn") || low.contains("cà phê") || low.contains("món ăn") {
+            next.warmth = min(100, next.warmth + 22)
+            next.saturation = min(100, next.saturation + 18)
+            next.sharpness = min(100, next.sharpness + 24)
+            notes.append("Tăng sắc ấm & độ nét món ăn")
+        }
         if notes.isEmpty {
-            next.exposure += 12; next.contrast += 12
+            next.exposure = clampEdit(next.exposure + 12)
+            next.contrast = clampEdit(next.contrast + 12)
             notes.append("AI Cục bộ đã tự động cân bằng")
         }
         return (next, "AI Cục bộ: \(notes.joined(separator: " • "))")
