@@ -5,11 +5,19 @@ import AppIntents
 struct CameraAiLTDApp: App {
     @StateObject private var appState = AppCoordinator()
 
+    private var isRunningTests: Bool {
+        ProcessInfo.processInfo.environment["XCTestConfigurationFilePath"] != nil
+    }
+
     var body: some Scene {
         WindowGroup {
-            ContentView()
-                .environmentObject(appState)
-                .preferredColorScheme(.dark)
+            if isRunningTests {
+                Color.black.ignoresSafeArea()
+            } else {
+                ContentView()
+                    .environmentObject(appState)
+                    .preferredColorScheme(.dark)
+            }
         }
     }
 }

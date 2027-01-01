@@ -21,8 +21,9 @@ final class LocationWatermarkManager: NSObject, ObservableObject, CLLocationMana
         return f
     }()
 
-    override init() {
+    init(startServices: Bool = true) {
         super.init()
+        guard startServices else { return }
         manager.delegate = self
         manager.desiredAccuracy = kCLLocationAccuracyBest
         manager.distanceFilter = 25

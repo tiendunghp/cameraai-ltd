@@ -14,6 +14,7 @@ on:
 jobs:
   test-and-package-ipa:
     runs-on: macos-15
+    timeout-minutes: 15
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
@@ -47,7 +48,10 @@ jobs:
           xcodebuild test \
             -project CameraAiLTD.xcodeproj \
             -scheme CameraAiLTD \
-            -destination "id=${SIM_ID}" \
+            -destination "platform=iOS Simulator,id=${SIM_ID}" \
+            -parallel-testing-enabled NO \
+            -test-timeouts-enabled YES \
+            -default-test-execution-time-allowance 60 \
             CODE_SIGNING_ALLOWED=NO \
             | tee xcode-test.log
 

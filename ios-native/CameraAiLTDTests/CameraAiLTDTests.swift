@@ -128,7 +128,7 @@ final class CameraAiLTDTests: XCTestCase {
 
     @MainActor
     func testLocationWatermarkStyles() {
-        let mgr = LocationWatermarkManager()
+        let mgr = LocationWatermarkManager(startServices: false)
         mgr.coordinate = CLLocationCoordinate2D(latitude: 21.02851, longitude: 105.85417)
         mgr.locationName = "Hoàn Kiếm, Hà Nội"
         XCTAssertTrue(mgr.formattedCoordinates.contains("21.02851°N"))
