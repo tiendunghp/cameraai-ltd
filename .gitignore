@@ -1,0 +1,11 @@
+# Web PWA build artifacts
+web-pwa/node_modules/
+web-pwa/dist/
+
+# Xcode / iOS build artifacts
+ios-native/*.xcodeproj/
+ios-native/build/
+ios-native/ipa_staging/
+ios-native/*.ipa
+ios-native/*.log
+.DS_Store

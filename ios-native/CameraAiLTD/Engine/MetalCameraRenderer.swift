@@ -75,6 +75,22 @@ final class MetalCameraRenderer: NSObject, MTKViewDelegate {
 
         let width = CVPixelBufferGetWidth(pb)
         let height = CVPixelBufferGetHeight(pb)
+        guard width > 0, height > 0 else {
+            encoder.endEncoding()
+            return
+        }
+
+        // Compute aspect-fill UV crop so camera preview never stretches on any iPhone screen or aspect ratio
+        let drawableW = max(1.0, Float(view.drawableSize.width))
+        let drawableH = max(1.0, Float(view.drawableSize.height))
+        let viewAspect = drawableW / drawableH
+        let texAspect = Float(width) / Float(height)
+        if viewAspect > texAspect {
+            currentUniforms.uvScale = SIMD2<Float>(1.0, texAspect / viewAspect)
+        } else {
+            currentUniforms.uvScale = SIMD2<Float>(viewAspect / texAspect, 1.0)
+        }
+
         var cvTex: CVMetalTexture?
         let status = CVMetalTextureCacheCreateTextureFromImage(
             kCFAllocatorDefault,
@@ -103,6 +119,90 @@ final class MetalCameraRenderer: NSObject, MTKViewDelegate {
         cmdBuffer.present(drawable)
         cmdBuffer.commit()
     }
+
+    /// Renders a still UIImage through the exact same Metal film simulation shader as the live viewfinder.
+    func renderStillImage(_ image: UIImage, uniforms: ColorGradeUniforms) -> UIImage? {
+        let normalized = image.normalizedUp()
+        guard let cgImage = normalized.cgImage else { return nil }
+
+        let width = cgImage.width
+        let height = cgImage.height
+        guard width > 0, height > 0 else { return nil }
+
+        let texLoader = MTKTextureLoader(device: device)
+        guard let inputTex = try? texLoader.newTexture(cgImage: cgImage, options: [
+            .origin: MTKTextureLoader.Origin.topLeft,
+            .SRGB: false,
+            .textureUsage: NSNumber(value: MTLTextureUsage.shaderRead.rawValue),
+            .textureStorageMode: NSNumber(value: MTLStorageMode.shared.rawValue)
+        ]) else {
+            return nil
+        }
+
+        let outDesc = MTLTextureDescriptor.texture2DDescriptor(
+            pixelFormat: .bgra8Unorm,
+            width: width,
+            height: height,
+            mipmapped: false
+        )
+        outDesc.usage = [.renderTarget, .shaderRead]
+        outDesc.storageMode = .shared
+        guard let outputTex = device.makeTexture(descriptor: outDesc),
+              let cmdBuffer = commandQueue.makeCommandBuffer() else {
+            return nil
+        }
+
+        let rpd = MTLRenderPassDescriptor()
+        rpd.colorAttachments[0].texture = outputTex
+        rpd.colorAttachments[0].loadAction = .clear
+        rpd.colorAttachments[0].storeAction = .store
+        rpd.colorAttachments[0].clearColor = MTLClearColor(red: 0, green: 0, blue: 0, alpha: 1)
+
+        guard let encoder = cmdBuffer.makeRenderCommandEncoder(descriptor: rpd) else { return nil }
+        var stillUniforms = uniforms
+        stillUniforms.focusPeaking = 0
+        stillUniforms.uvScale = SIMD2<Float>(1.0, 1.0)
+        stillUniforms.time = Float(Date().timeIntervalSince(startDate))
+
+        encoder.setRenderPipelineState(pipelineState)
+        encoder.setFragmentTexture(inputTex, index: 0)
+        encoder.setFragmentBytes(&stillUniforms, length: MemoryLayout<ColorGradeUniforms>.stride, index: 0)
+        encoder.drawPrimitives(type: .triangle, vertexStart: 0, vertexCount: 6)
+        encoder.endEncoding()
+
+        cmdBuffer.commit()
+        cmdBuffer.waitUntilCompleted()
+
+        let bytesPerRow = width * 4
+        var rawBytes = [UInt8](repeating: 0, count: bytesPerRow * height)
+        outputTex.getBytes(
+            &rawBytes,
+            bytesPerRow: bytesPerRow,
+            from: MTLRegionMake2D(0, 0, width, height),
+            mipmapLevel: 0
+        )
+
+        let colorSpace = CGColorSpaceCreateDeviceRGB()
+        let bitmapInfo = CGBitmapInfo(rawValue: CGBitmapInfo.byteOrder32Little.rawValue | CGImageAlphaInfo.premultipliedFirst.rawValue)
+        guard let provider = CGDataProvider(data: Data(rawBytes) as CFData),
+              let outCG = CGImage(
+                width: width,
+                height: height,
+                bitsPerComponent: 8,
+                bitsPerPixel: 32,
+                bytesPerRow: bytesPerRow,
+                space: colorSpace,
+                bitmapInfo: bitmapInfo,
+                provider: provider,
+                decode: nil,
+                shouldInterpolate: true,
+                intent: .defaultIntent
+              ) else {
+            return nil
+        }
+
+        return UIImage(cgImage: outCG, scale: 1.0, orientation: .up)
+    }
 }
 
 struct MetalViewfinderRepresentable: UIViewRepresentable {
@@ -115,6 +215,8 @@ struct MetalViewfinderRepresentable: UIViewRepresentable {
         view.preferredFramesPerSecond = 60
         view.colorPixelFormat = .bgra8Unorm
         view.clearColor = MTLClearColor(red: 0, green: 0, blue: 0, alpha: 1)
+        view.isPaused = false
+        view.enableSetNeedsDisplay = false
         view.delegate = renderer
         return view
     }

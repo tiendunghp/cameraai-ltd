@@ -1,40 +1,57 @@
 import SwiftUI
+import PhotosUI
 
 struct SmartRollView: View {
     @EnvironmentObject var app: AppCoordinator
     @Environment(\.dismiss) private var dismiss
+    @State private var selectedPhotoItem: PhotosPickerItem?
 
     var body: some View {
         NavigationStack {
             List {
+                Section {
+                    PhotosPicker(selection: $selectedPhotoItem, matching: .images) {
+                        Label("Nhập ảnh từ Thư viện iPhone vào Studio AI", systemImage: "photo.badge.plus")
+                            .font(.subheadline.bold())
+                            .foregroundColor(.orange)
+                    }
+                }
+
                 if app.capturedItems.isEmpty {
-                    Text("Chưa có ảnh nào trong Thư viện thông minh. Hãy chụp ảnh đầu tiên với màu giả lập trực tiếp!")
+                    Text("Chưa có ảnh nào trong Thư viện thông minh. Hãy chụp ảnh đầu tiên hoặc nhập ảnh có sẵn từ iPhone để thử Studio AI!")
                         .foregroundColor(.secondary)
                 } else {
-                    ForEach(app.capturedItems) { item in
-                        HStack(spacing: 12) {
-                            Image(uiImage: item.image)
-                                .resizable()
-                                .scaledToFill()
-                                .frame(width: 64, height: 64)
-                                .clipShape(RoundedRectangle(cornerRadius: 10))
-                            VStack(alignment: .leading, spacing: 4) {
-                                Text("\(item.profile.brand.rawValue) • \(item.profile.name)")
-                                    .font(.headline)
-                                Text(item.locationName)
-                                    .font(.caption)
-                                    .foregroundColor(.secondary)
-                                Text("\(item.lensLabel) • \(item.shutterLabel) • ISO \(item.iso)")
-                                    .font(.caption2.monospaced())
-                                    .foregroundColor(.orange)
+                    Section("Ảnh đã chụp (\(app.capturedItems.count))") {
+                        ForEach(app.capturedItems) { item in
+                            HStack(spacing: 12) {
+                                Image(uiImage: item.image)
+                                    .resizable()
+                                    .scaledToFill()
+                                    .frame(width: 64, height: 64)
+                                    .clipShape(RoundedRectangle(cornerRadius: 10))
+                                VStack(alignment: .leading, spacing: 4) {
+                                    Text("\(item.profile.brand.rawValue) • \(item.profile.name)")
+                                        .font(.headline)
+                                    Text(item.locationName)
+                                        .font(.caption)
+                                        .foregroundColor(.secondary)
+                                    Text("\(item.lensLabel) • \(item.shutterLabel) • ISO \(item.iso)")
+                                        .font(.caption2.monospaced())
+                                        .foregroundColor(.orange)
+                                }
+                                Spacer()
+                                Button("Studio AI") {
+                                    dismiss()
+                                    DispatchQueue.main.asyncAfter(deadline: .now() + 0.25) {
+                                        app.activeEditingItem = item
+                                    }
+                                }
+                                .buttonStyle(.borderedProminent)
+                                .tint(.orange)
                             }
-                            Spacer()
-                            Button("Studio AI") {
-                                dismiss()
-                                app.activeEditingItem = item
-                            }
-                            .buttonStyle(.borderedProminent)
-                            .tint(.orange)
+                        }
+                        .onDelete { offsets in
+                            app.capturedItems.remove(atOffsets: offsets)
                         }
                     }
                 }
@@ -42,6 +59,36 @@ struct SmartRollView: View {
             .navigationTitle("Thư viện thông minh")
             .toolbar {
                 Button("Đóng") { dismiss() }
+            }
+            .onChange(of: selectedPhotoItem) { newItem in
+                guard let newItem else { return }
+                Task {
+                    if let data = try? await newItem.loadTransferable(type: Data.self),
+                       let rawUIImage = UIImage(data: data) {
+                        let up = rawUIImage.normalizedUp()
+                        let imported = CapturedPhotoItem(
+                            image: up,
+                            originalImage: up,
+                            createdAt: Date(),
+                            profile: FilmProfile.catalog[0],
+                            lensLabel: "Thư viện",
+                            iso: 100,
+                            shutterLabel: "Auto",
+                            coordinate: nil,
+                            locationName: "Thư viện iPhone",
+                            aiTags: ["Imported"],
+                            isBestShot: true
+                        )
+                        await MainActor.run {
+                            app.capturedItems.insert(imported, at: 0)
+                            selectedPhotoItem = nil
+                            dismiss()
+                            DispatchQueue.main.asyncAfter(deadline: .now() + 0.25) {
+                                app.activeEditingItem = imported
+                            }
+                        }
+                    }
+                }
             }
         }
     }
@@ -76,7 +123,11 @@ struct SettingsView: View {
                         }
                     }
                     SecureField("Khóa API Google Gemini (AIza...)", text: $app.geminiApiKey)
+                        .textInputAutocapitalization(.never)
+                        .autocorrectionDisabled()
                     SecureField("Khóa API ChatGPT OpenAI (sk-...)", text: $app.openaiApiKey)
+                        .textInputAutocapitalization(.never)
+                        .autocorrectionDisabled()
                     Toggle("Sửa pixel trực tiếp bằng GenAI", isOn: $app.enableDirectImageGen)
                 }
 
@@ -90,6 +141,9 @@ struct SettingsView: View {
                 Section("Tối ưu thích ứng theo đời iPhone") {
                     Text(AdaptiveDeviceEngine.shared.tierDescription)
                         .font(.footnote)
+                        .foregroundColor(.secondary)
+                    Text("Phiên bản: CameraAi.LTD v1.1.0")
+                        .font(.caption)
                         .foregroundColor(.secondary)
                 }
             }

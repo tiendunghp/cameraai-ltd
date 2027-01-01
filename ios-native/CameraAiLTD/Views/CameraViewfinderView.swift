@@ -1,9 +1,10 @@
 import SwiftUI
 import Photos
+import UIKit
 
 /// Thumb-Zone First 3-tier Camera Viewfinder (OLED Black)
 /// - Top Status Bar (Format pill -> Bottom Sheet, Electronic Level + AI Scene, Flash + Settings)
-/// - Clean Interactive Viewfinder (60fps Metal live brand simulation + GPS/Date-Time HUD + AI Composition)
+/// - Clean Interactive Viewfinder (60fps Metal live brand simulation + GPS/Date-Time HUD + AI Composition + Pinch Zoom)
 /// - One-Hand Control Deck (Fujifilm/Canon/Sony/Nikon live selector, Adaptive Lenses, Pro Manual Dial, Shutter, Modes)
 struct CameraViewfinderView: View {
     @EnvironmentObject var app: AppCoordinator
@@ -20,6 +21,10 @@ struct CameraViewfinderView: View {
     @State private var isDraggingDial = false
     @State private var focusPoint: CGPoint?
     @State private var evDraft: Double = 0
+    @State private var wbDraft: Double = 5500
+    @State private var basePinchZoom: CGFloat = 1.0
+    @State private var showShutterFlash = false
+    @State private var toastMessage: String?
 
     private let amber = Color(red: 0.96, green: 0.72, blue: 0.18)
     private let device = AdaptiveDeviceEngine.shared
@@ -50,21 +55,30 @@ struct CameraViewfinderView: View {
 
                 Spacer()
 
-                // Electronic Level + Brand Title
+                // Electronic Level + Brand Title / Recording Timer
                 VStack(spacing: 2) {
-                    HStack(spacing: 4) {
-                        Image(systemName: compAI.sceneIcon)
-                            .font(.system(size: 10))
-                            .foregroundColor(amber)
-                        Text("CameraAi.LTD")
-                            .font(.system(size: 11, weight: .bold))
-                    }
-                    ZStack {
-                        Rectangle().fill(Color.white.opacity(0.2)).frame(width: 44, height: 1)
-                        Rectangle()
-                            .fill(compAI.isLevel ? Color.green : amber)
-                            .frame(width: 24, height: 1.5)
-                            .rotationEffect(.degrees(compAI.tiltDegrees))
+                    if camera.isRecording {
+                        HStack(spacing: 5) {
+                            Circle().fill(Color.red).frame(width: 8, height: 8)
+                            Text(formattedDuration(camera.recordingDuration))
+                                .font(.system(size: 12, weight: .bold, design: .monospaced))
+                                .foregroundColor(.red)
+                        }
+                    } else {
+                        HStack(spacing: 4) {
+                            Image(systemName: compAI.sceneIcon)
+                                .font(.system(size: 10))
+                                .foregroundColor(amber)
+                            Text("CameraAi.LTD")
+                                .font(.system(size: 11, weight: .bold))
+                        }
+                        ZStack {
+                            Rectangle().fill(Color.white.opacity(0.2)).frame(width: 44, height: 1)
+                            Rectangle()
+                                .fill(compAI.isLevel ? Color.green : amber)
+                                .frame(width: 24, height: 1.5)
+                                .rotationEffect(.degrees(compAI.tiltDegrees))
+                        }
                     }
                 }
 
@@ -97,87 +111,197 @@ struct CameraViewfinderView: View {
 
             // ── TIER 2: INTERACTIVE METAL VIEWFINDER ──
             GeometryReader { geo in
+                let frameSize = fittedViewfinderSize(in: geo.size)
                 ZStack {
-                    MetalViewfinderRepresentable(renderer: camera.renderer)
-                        .clipShape(RoundedRectangle(cornerRadius: 20))
-                        .contentShape(Rectangle())
-                        .onTapGesture { pt in
-                            focusPoint = pt
-                            let norm = CGPoint(x: pt.x / max(1, geo.size.width), y: pt.y / max(1, geo.size.height))
-                            camera.lockFocusAndExposure(at: norm)
-                            HapticsManager.shared.dialTick(enabled: app.hapticsEnabled)
+                    ZStack {
+                        MetalViewfinderRepresentable(renderer: camera.renderer)
+                            .clipShape(RoundedRectangle(cornerRadius: 20))
+                            .contentShape(Rectangle())
+                            .onTapGesture { pt in
+                                focusPoint = pt
+                                let norm = CGPoint(
+                                    x: pt.x / max(1, frameSize.width),
+                                    y: pt.y / max(1, frameSize.height)
+                                )
+                                camera.lockFocusAndExposure(at: norm)
+                                HapticsManager.shared.dialTick(enabled: app.hapticsEnabled)
+                                DispatchQueue.main.asyncAfter(deadline: .now() + 1.4) {
+                                    if focusPoint == pt { focusPoint = nil }
+                                }
+                            }
+                            .gesture(
+                                DragGesture(minimumDistance: 36)
+                                    .onEnded { g in
+                                        if abs(g.translation.width) > abs(g.translation.height) {
+                                            cycleProfile(next: g.translation.width < 0)
+                                        }
+                                    }
+                            )
+                            .simultaneousGesture(
+                                MagnificationGesture()
+                                    .onChanged { scale in
+                                        let target = max(0.5, min(10.0, basePinchZoom * scale))
+                                        camera.setZoom(target)
+                                    }
+                                    .onEnded { _ in
+                                        basePinchZoom = camera.currentZoom
+                                    }
+                            )
+
+                        // Shutter flash feedback
+                        if showShutterFlash {
+                            RoundedRectangle(cornerRadius: 20)
+                                .fill(Color.white.opacity(0.65))
+                                .allowsHitTesting(false)
                         }
-                        .gesture(
-                            DragGesture(minimumDistance: 36)
-                                .onEnded { g in
-                                    if abs(g.translation.width) > abs(g.translation.height) {
-                                        cycleProfile(next: g.translation.width < 0)
+
+                        // Permission Denied or No Hardware Fallback Overlay
+                        if camera.authorizationDenied {
+                            VStack(spacing: 12) {
+                                Image(systemName: "camera.fill.badge.ellipsis")
+                                    .font(.system(size: 36))
+                                    .foregroundColor(amber)
+                                Text("CameraAi.LTD cần quyền Camera")
+                                    .font(.headline)
+                                    .foregroundColor(.white)
+                                Text("Hãy bật quyền truy cập Camera trong Cài đặt iPhone để chụp ảnh & quay video.")
+                                    .font(.caption)
+                                    .multilineTextAlignment(.center)
+                                    .foregroundColor(.white.opacity(0.75))
+                                    .padding(.horizontal, 24)
+                                Button("Mở Cài đặt iPhone") {
+                                    if let url = URL(string: UIApplication.openSettingsURLString) {
+                                        UIApplication.shared.open(url)
                                     }
                                 }
-                        )
-
-                    // Top active simulation pill + AI Composition Guide
-                    VStack {
-                        HStack {
-                            HStack(spacing: 6) {
-                                Circle().fill(amber).frame(width: 7, height: 7)
-                                Text("\(camera.selectedProfile.brand.rawValue) • \(camera.selectedProfile.name)")
-                                    .font(.system(size: 11, weight: .bold))
+                                .font(.system(size: 13, weight: .bold))
+                                .foregroundColor(.black)
+                                .padding(.horizontal, 16)
+                                .padding(.vertical, 9)
+                                .background(amber, in: Capsule())
                             }
-                            .padding(.horizontal, 10)
-                            .padding(.vertical, 5)
-                            .background(.ultraThinMaterial, in: Capsule())
-                            Spacer()
+                            .frame(maxWidth: .infinity, maxHeight: .infinity)
+                            .background(Color.black.opacity(0.85), in: RoundedRectangle(cornerRadius: 20))
+                        } else if !camera.hasCameraHardware {
+                            VStack(spacing: 10) {
+                                Image(systemName: "iphone.slash")
+                                    .font(.system(size: 32))
+                                    .foregroundColor(amber)
+                                Text("Chưa phát hiện phần cứng Camera")
+                                    .font(.subheadline.bold())
+                                    .foregroundColor(.white)
+                                Button("Mở Thư viện & Studio AI") {
+                                    app.showSmartRoll = true
+                                }
+                                .font(.system(size: 12, weight: .bold))
+                                .foregroundColor(.black)
+                                .padding(.horizontal, 14)
+                                .padding(.vertical, 8)
+                                .background(amber, in: Capsule())
+                            }
+                            .frame(maxWidth: .infinity, maxHeight: .infinity)
+                            .background(Color(white: 0.08), in: RoundedRectangle(cornerRadius: 20))
                         }
 
-                        if app.aiCompositionEnabled && !isDraggingDial {
-                            Text(compAI.suggestion)
-                                .font(.system(size: 10, weight: .semibold))
-                                .foregroundColor(compAI.isLevel ? .green : amber)
-                                .padding(.horizontal, 10)
-                                .padding(.vertical, 4)
-                                .background(.ultraThinMaterial, in: Capsule())
-                        }
-
-                        Spacer()
-
-                        // LIVE GPS COORDINATES + LOCATION + DATE/TIME HUD
-                        if app.watermark.enabled && !isDraggingDial {
+                        // Top active simulation pill + AI Composition Guide + Long Exposure Progress
+                        VStack {
                             HStack {
-                                VStack(alignment: .leading, spacing: 2) {
-                                    if app.watermark.showDateTime {
-                                        Text(location.formattedDateTime)
-                                            .font(.system(size: 10, weight: .bold, design: .monospaced))
-                                            .foregroundColor(amber)
-                                    }
-                                    if app.watermark.showLocationName {
-                                        Text(location.locationName)
-                                            .font(.system(size: 10, weight: .medium))
-                                            .foregroundColor(.white)
-                                    }
-                                    if app.watermark.showCoordinates {
-                                        Text("GPS \(location.formattedCoordinates)")
-                                            .font(.system(size: 9.5, weight: .medium, design: .monospaced))
-                                            .foregroundColor(.white.opacity(0.75))
-                                    }
+                                HStack(spacing: 6) {
+                                    Circle().fill(amber).frame(width: 7, height: 7)
+                                    Text("\(camera.selectedProfile.brand.rawValue) • \(camera.selectedProfile.name)")
+                                        .font(.system(size: 11, weight: .bold))
                                 }
                                 .padding(.horizontal, 10)
-                                .padding(.vertical, 6)
-                                .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 12))
+                                .padding(.vertical, 5)
+                                .background(.ultraThinMaterial, in: Capsule())
+
                                 Spacer()
+
+                                if camera.focusPeakingEnabled {
+                                    Text("PEAKING")
+                                        .font(.system(size: 9.5, weight: .heavy, design: .monospaced))
+                                        .foregroundColor(.black)
+                                        .padding(.horizontal, 7)
+                                        .padding(.vertical, 4)
+                                        .background(amber, in: Capsule())
+                                }
+                            }
+
+                            if app.aiCompositionEnabled && !isDraggingDial {
+                                Text(compAI.suggestion)
+                                    .font(.system(size: 10, weight: .semibold))
+                                    .foregroundColor(compAI.isLevel ? .green : amber)
+                                    .padding(.horizontal, 10)
+                                    .padding(.vertical, 4)
+                                    .background(.ultraThinMaterial, in: Capsule())
+                            }
+
+                            if camera.isCapturingLongExposure {
+                                VStack(spacing: 4) {
+                                    Text("Đang gộp khung hình phơi sáng AI...")
+                                        .font(.system(size: 11, weight: .bold))
+                                        .foregroundColor(amber)
+                                    ProgressView(value: camera.longExposureProgress)
+                                        .tint(amber)
+                                        .frame(width: 160)
+                                }
+                                .padding(10)
+                                .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 12))
+                            }
+
+                            Spacer()
+
+                            if let toast = toastMessage {
+                                Text(toast)
+                                    .font(.system(size: 11, weight: .semibold))
+                                    .foregroundColor(.white)
+                                    .padding(.horizontal, 12)
+                                    .padding(.vertical, 6)
+                                    .background(Color.black.opacity(0.75), in: Capsule())
+                                    .padding(.bottom, 4)
+                            }
+
+                            // LIVE GPS COORDINATES + LOCATION + DATE/TIME HUD
+                            if app.watermark.enabled && !isDraggingDial {
+                                HStack {
+                                    VStack(alignment: .leading, spacing: 2) {
+                                        if app.watermark.showDateTime {
+                                            Text(location.formattedDateTime)
+                                                .font(.system(size: 10, weight: .bold, design: .monospaced))
+                                                .foregroundColor(amber)
+                                        }
+                                        if app.watermark.showLocationName {
+                                            Text(location.locationName)
+                                                .font(.system(size: 10, weight: .medium))
+                                                .foregroundColor(.white)
+                                        }
+                                        if app.watermark.showCoordinates {
+                                            Text("GPS \(location.formattedCoordinates)")
+                                                .font(.system(size: 9.5, weight: .medium, design: .monospaced))
+                                                .foregroundColor(.white.opacity(0.75))
+                                        }
+                                    }
+                                    .padding(.horizontal, 10)
+                                    .padding(.vertical, 6)
+                                    .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 12))
+                                    Spacer()
+                                }
                             }
                         }
-                    }
-                    .padding(10)
+                        .padding(10)
 
-                    // Focus Reticle
-                    if let pt = focusPoint {
-                        Circle()
-                            .stroke(amber, lineWidth: 1.5)
-                            .frame(width: 56, height: 56)
-                            .position(pt)
+                        // Focus Reticle
+                        if let pt = focusPoint {
+                            Circle()
+                                .stroke(amber, lineWidth: 1.5)
+                                .frame(width: 56, height: 56)
+                                .position(pt)
+                                .allowsHitTesting(false)
+                        }
                     }
+                    .frame(width: frameSize.width, height: frameSize.height)
                 }
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
             }
             .padding(.horizontal, 6)
 
@@ -252,6 +376,7 @@ struct CameraViewfinderView: View {
                             let active = abs(camera.currentZoom - lens.zoomFactor) < 0.15
                             Button {
                                 HapticsManager.shared.lensSwitch(enabled: app.hapticsEnabled)
+                                basePinchZoom = lens.zoomFactor
                                 camera.setZoom(lens.zoomFactor)
                             } label: {
                                 Text(lens.label)
@@ -281,7 +406,7 @@ struct CameraViewfinderView: View {
                     }
                 }
 
-                // Expanded Manual EV & Focus Peaking Bar
+                // Expanded Manual EV, WB Kelvin & Focus Peaking Bar
                 if showManualBar {
                     VStack(spacing: 6) {
                         RulerDialView(
@@ -293,19 +418,43 @@ struct CameraViewfinderView: View {
                             onDragStateChange: { isDraggingDial = $0 }
                         )
                         .onChange(of: evDraft) { val in
-                            camera.setManualExposure(iso: camera.currentISO, evBias: Float(val), wbKelvin: camera.currentWBKelvin)
+                            camera.setManualExposure(iso: camera.currentISO, evBias: Float(val), wbKelvin: Float(wbDraft))
                         }
 
-                        HStack {
-                            Toggle("Báo nét tay", isOn: $camera.focusPeakingEnabled)
+                        RulerDialView(
+                            label: "Cân bằng trắng (K)",
+                            value: $wbDraft,
+                            range: 2800...8000,
+                            step: 100,
+                            hapticsEnabled: app.hapticsEnabled,
+                            onDragStateChange: { isDraggingDial = $0 }
+                        )
+                        .onChange(of: wbDraft) { val in
+                            camera.setManualExposure(iso: camera.currentISO, evBias: Float(evDraft), wbKelvin: Float(val))
+                        }
+
+                        HStack(spacing: 10) {
+                            Toggle("Báo nét", isOn: $camera.focusPeakingEnabled)
                                 .font(.system(size: 11, weight: .semibold))
                                 .tint(amber)
                                 .onChange(of: camera.focusPeakingEnabled) { _ in camera.syncRendererUniforms() }
 
-                            Toggle("Ảnh tự nhiên", isOn: $camera.naturalLookEnabled)
+                            Toggle("Tự nhiên", isOn: $camera.naturalLookEnabled)
                                 .font(.system(size: 11, weight: .semibold))
                                 .tint(amber)
                                 .onChange(of: camera.naturalLookEnabled) { _ in camera.syncRendererUniforms() }
+
+                            Button("AUTO") {
+                                evDraft = 0
+                                wbDraft = 5500
+                                camera.resetAutoExposureAndWB()
+                                HapticsManager.shared.dialTick(enabled: app.hapticsEnabled)
+                            }
+                            .font(.system(size: 10, weight: .heavy, design: .monospaced))
+                            .foregroundColor(.black)
+                            .padding(.horizontal, 8)
+                            .padding(.vertical, 5)
+                            .background(amber, in: Capsule())
                         }
                         .padding(.horizontal, 8)
                     }
@@ -335,6 +484,7 @@ struct CameraViewfinderView: View {
                 HStack(spacing: 14) {
                     ForEach(CameraMode.allCases) { m in
                         Button {
+                            guard !camera.isRecording else { return }
                             selectedMode = m
                             HapticsManager.shared.dialTick(enabled: app.hapticsEnabled)
                         } label: {
@@ -369,6 +519,7 @@ struct CameraViewfinderView: View {
                 .pickerStyle(.segmented)
                 Toggle("Natural Look (Tắt Smart HDR quá nét)", isOn: $camera.naturalLookEnabled)
                     .tint(amber)
+                    .onChange(of: camera.naturalLookEnabled) { _ in camera.syncRendererUniforms() }
                 Spacer()
             }
             .padding(20)
@@ -376,13 +527,20 @@ struct CameraViewfinderView: View {
         }
     }
 
+    private func fittedViewfinderSize(in available: CGSize) -> CGSize {
+        guard available.width > 10, available.height > 10 else { return available }
+        let ratio = aspectRatio.portraitRatio
+        let availRatio = available.width / available.height
+        if availRatio > ratio {
+            return CGSize(width: available.height * ratio, height: available.height)
+        } else {
+            return CGSize(width: available.width, height: available.width / ratio)
+        }
+    }
+
     private var thumbnailButton: some View {
         Button {
-            if let latest = app.capturedItems.first {
-                app.activeEditingItem = latest
-            } else {
-                app.showSmartRoll = true
-            }
+            app.showSmartRoll = true
         } label: {
             Group {
                 if let latest = app.capturedItems.first {
@@ -403,52 +561,32 @@ struct CameraViewfinderView: View {
 
     private var shutterButton: some View {
         Button {
-            HapticsManager.shared.shutterRelease(enabled: app.hapticsEnabled)
-            camera.capturePhoto(proRaw: selectedMode == .proRaw) { rawImg in
-                guard let rawImg else { return }
-                let stamped = location.stamp(
-                    image: rawImg,
-                    profile: camera.selectedProfile,
-                    lensLabel: "\(Int(24 * camera.currentZoom))mm",
-                    iso: Int(camera.currentISO),
-                    shutter: "1/125",
-                    config: app.watermark
-                )
-                UIImageWriteToSavedPhotosAlbum(stamped, nil, nil, nil)
-                let item = CapturedPhotoItem(
-                    image: stamped,
-                    originalImage: rawImg,
-                    createdAt: Date(),
-                    profile: camera.selectedProfile,
-                    lensLabel: "\(Int(24 * camera.currentZoom))mm",
-                    iso: Int(camera.currentISO),
-                    shutterLabel: "1/125",
-                    coordinate: location.coordinate,
-                    locationName: location.locationName,
-                    aiTags: [camera.selectedProfile.brand.rawValue, selectedMode.rawValue],
-                    isBestShot: compAI.isLevel
-                )
-                app.capturedItems.insert(item, at: 0)
-                if selectedMode == .aiStudio {
-                    app.activeEditingItem = item
-                }
-            }
+            handleShutterTap()
         } label: {
             ZStack {
                 Circle()
                     .stroke(selectedMode == .video ? Color.red : amber, lineWidth: 2.5)
                     .frame(width: 72, height: 72)
-                Circle()
-                    .fill(selectedMode == .video ? Color.red : Color.white)
-                    .frame(width: 58, height: 58)
+
+                if selectedMode == .video && camera.isRecording {
+                    RoundedRectangle(cornerRadius: 8)
+                        .fill(Color.red)
+                        .frame(width: 28, height: 28)
+                } else {
+                    Circle()
+                        .fill(selectedMode == .video ? Color.red : Color.white)
+                        .frame(width: 58, height: 58)
+                }
             }
         }
+        .disabled(camera.isCapturingLongExposure)
     }
 
     private var flipButton: some View {
         Button {
             HapticsManager.shared.lensSwitch(enabled: app.hapticsEnabled)
             camera.flipCamera()
+            basePinchZoom = 1.0
         } label: {
             Image(systemName: "arrow.triangle.2.circlepath.camera")
                 .font(.system(size: 18))
@@ -456,6 +594,106 @@ struct CameraViewfinderView: View {
                 .frame(width: 48, height: 48)
                 .background(Color.white.opacity(0.09), in: Circle())
         }
+        .disabled(camera.isRecording)
+    }
+
+    private func handleShutterTap() {
+        HapticsManager.shared.shutterRelease(enabled: app.hapticsEnabled)
+
+        if selectedMode == .video {
+            camera.toggleVideoRecording { success, msg in
+                showToast(msg)
+                if success {
+                    HapticsManager.shared.aiSuccess(enabled: app.hapticsEnabled)
+                }
+            }
+            return
+        }
+
+        camera.refreshTelemetry()
+        triggerShutterFlash()
+
+        if selectedMode == .longExp {
+            camera.captureLongExposure(frameCount: 10, aspectRatio: aspectRatio) { graded, original in
+                finalizeCapturedPhoto(graded: graded, original: original)
+            }
+            return
+        }
+
+        camera.capturePhoto(proRaw: selectedMode == .proRaw, aspectRatio: aspectRatio) { graded, original in
+            finalizeCapturedPhoto(graded: graded, original: original)
+        }
+    }
+
+    private func finalizeCapturedPhoto(graded: UIImage?, original: UIImage?) {
+        guard let graded, let original else {
+            showToast("Không thể chụp ảnh, vui lòng thử lại")
+            return
+        }
+        let lensText = "\(Int((24.0 * camera.currentZoom).rounded()))mm"
+        let isoVal = Int(camera.currentISO)
+        let shutterText = camera.currentShutterLabel
+
+        let stamped = location.stamp(
+            image: graded,
+            profile: camera.selectedProfile,
+            lensLabel: lensText,
+            iso: isoVal,
+            shutter: shutterText,
+            config: app.watermark
+        )
+
+        saveImageToPhotoLibrary(stamped)
+
+        let item = CapturedPhotoItem(
+            image: stamped,
+            originalImage: original,
+            createdAt: Date(),
+            profile: camera.selectedProfile,
+            lensLabel: lensText,
+            iso: isoVal,
+            shutterLabel: shutterText,
+            coordinate: location.coordinate,
+            locationName: location.locationName,
+            aiTags: [camera.selectedProfile.brand.rawValue, selectedMode.rawValue],
+            isBestShot: compAI.isLevel
+        )
+        app.capturedItems.insert(item, at: 0)
+        showToast("Đã lưu ảnh \(camera.selectedProfile.shortName)")
+
+        if selectedMode == .aiStudio {
+            app.activeEditingItem = item
+        }
+    }
+
+    private func saveImageToPhotoLibrary(_ image: UIImage) {
+        PHPhotoLibrary.requestAuthorization(for: .addOnly) { status in
+            guard status == .authorized || status == .limited else { return }
+            PHPhotoLibrary.shared().performChanges({
+                PHAssetChangeRequest.creationRequestForAsset(from: image)
+            })
+        }
+    }
+
+    private func triggerShutterFlash() {
+        showShutterFlash = true
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.1) {
+            showShutterFlash = false
+        }
+    }
+
+    private func showToast(_ message: String) {
+        toastMessage = message
+        DispatchQueue.main.asyncAfter(deadline: .now() + 2.2) {
+            if toastMessage == message {
+                toastMessage = nil
+            }
+        }
+    }
+
+    private func formattedDuration(_ seconds: TimeInterval) -> String {
+        let total = Int(seconds)
+        return String(format: "%02d:%02d", total / 60, total % 60)
     }
 
     private func applyProfile(_ profile: FilmProfile) {

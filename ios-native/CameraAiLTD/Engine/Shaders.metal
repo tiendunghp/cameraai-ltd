@@ -23,13 +23,12 @@ struct ColorGradeUniforms {
     float intensity;
     float focusPeaking;
     float time;
-    float3 shadowTint;
-    float3 highlightTint;
-    float3 channelGain;
-    float relightEnabled;
+    float4 shadowTint;
+    float4 highlightTint;
+    float4 channelGain;
+    float4 relightParams; // x = enabled, y = intensity, z = warmth, w = reserved
     float2 relightPos;
-    float relightIntensity;
-    float relightWarmth;
+    float2 uvScale;
 };
 
 inline float luma(float3 c) {
@@ -58,14 +57,15 @@ vertex VertexOut cameraVertexShader(uint vid [[vertex_id]]) {
 }
 
 /// Real-time 60fps Metal Fragment Shader for Fujifilm / Canon / Sony / Nikon color science,
-/// Natural Look softening, Focus Peaking, and Interactive 3D AI Relighting.
+/// Natural Look softening, Focus Peaking, Aspect-Fill cropping, and Interactive 3D AI Relighting.
 fragment float4 cameraGradeFragmentShader(
     VertexOut in [[stage_in]],
     texture2d<float, access::sample> cameraTex [[texture(0)]],
     constant ColorGradeUniforms &u [[buffer(0)]]
 ) {
     constexpr sampler s(mag_filter::linear, min_filter::linear, address::clamp_to_edge);
-    float2 uv = in.texCoord;
+    float2 scale = max(u.uvScale, float2(0.01));
+    float2 uv = (in.texCoord - 0.5) * scale + 0.5;
     float2 texSize = float2(cameraTex.get_width(), cameraTex.get_height());
     float2 px = 1.0 / max(texSize, float2(1.0));
 
@@ -85,7 +85,7 @@ fragment float4 cameraGradeFragmentShader(
 
     // Exposure & camera brand RGB channel gain
     col *= pow(2.0, u.exposure);
-    col *= u.channelGain;
+    col *= u.channelGain.rgb;
 
     // Temperature & Tint
     col.r += u.temperature * 0.14;
@@ -98,8 +98,8 @@ fragment float4 cameraGradeFragmentShader(
     float lum = luma(col);
     float shadowMask = pow(1.0 - clamp(lum, 0.0, 1.0), 2.0);
     float highlightMask = pow(clamp(lum, 0.0, 1.0), 2.0);
-    col += shadowMask * u.shadows * 0.42 + shadowMask * u.shadowTint;
-    col += highlightMask * u.highlights * 0.38 + highlightMask * u.highlightTint;
+    col += shadowMask * u.shadows * 0.42 + shadowMask * u.shadowTint.rgb;
+    col += highlightMask * u.highlights * 0.38 + highlightMask * u.highlightTint.rgb;
 
     // Contrast & Analog Black Lift
     col = (col - 0.5) * (1.0 + u.contrast * 0.85) + 0.5;
@@ -114,35 +114,37 @@ fragment float4 cameraGradeFragmentShader(
     // Monochrome (e.g., Fujifilm ACROS +R)
     if (u.monochrome > 0.5) {
         float bw = dot(col, float3(0.32, 0.54, 0.14));
-        col = float3(bw) + shadowMask * u.shadowTint * 0.4 + highlightMask * u.highlightTint * 0.4;
+        col = float3(bw) + shadowMask * u.shadowTint.rgb * 0.4 + highlightMask * u.highlightTint.rgb * 0.4;
     }
 
     // Interactive 3D AI Relighting
-    if (u.relightEnabled > 0.5) {
+    if (u.relightParams.x > 0.5) {
+        float relightIntensity = u.relightParams.y;
+        float relightWarmth = u.relightParams.z;
         float lL = luma(cameraTex.sample(s, uv - float2(px.x * 2.0, 0.0)).rgb);
         float lR = luma(cameraTex.sample(s, uv + float2(px.x * 2.0, 0.0)).rgb);
         float lU = luma(cameraTex.sample(s, uv - float2(0.0, px.y * 2.0)).rgb);
         float lD = luma(cameraTex.sample(s, uv + float2(0.0, px.y * 2.0)).rgb);
         float3 normal = normalize(float3((lL - lR) * 3.5, (lU - lD) * 3.5, 0.65));
 
-        float2 delta = u.relightPos - uv;
+        float2 delta = u.relightPos - in.texCoord;
         float dist = length(delta);
         float3 lightDir = normalize(float3(delta.x, delta.y, 0.42));
         float ndl = max(dot(normal, lightDir), 0.0);
         float falloff = exp(-dist * dist * 2.4);
 
         float3 lightCol = float3(
-            1.0 + max(u.relightWarmth, 0.0) * 0.35,
-            1.0 + u.relightWarmth * 0.08,
-            1.0 - max(u.relightWarmth, 0.0) * 0.3 + max(-u.relightWarmth, 0.0) * 0.35
+            1.0 + max(relightWarmth, 0.0) * 0.35,
+            1.0 + relightWarmth * 0.08,
+            1.0 - max(relightWarmth, 0.0) * 0.3 + max(-relightWarmth, 0.0) * 0.35
         );
-        float sculpt = mix(1.0, 0.72 + 0.28 * falloff, u.relightIntensity * 0.7);
-        col = col * sculpt + (col * 0.55 + 0.14) * lightCol * falloff * (0.45 + ndl * 0.85) * u.relightIntensity;
+        float sculpt = mix(1.0, 0.72 + 0.28 * falloff, relightIntensity * 0.7);
+        col = col * sculpt + (col * 0.55 + 0.14) * lightCol * falloff * (0.45 + ndl * 0.85) * relightIntensity;
     }
 
-    // Vignette & Organic Film Grain
+    // Vignette & Organic Film Grain (computed in view coordinates so vignette stays centered)
     if (u.vignette > 0.005) {
-        float2 vp = uv - 0.5;
+        float2 vp = in.texCoord - 0.5;
         col *= clamp(1.0 - dot(vp, vp) * (u.vignette * 1.65), 0.28, 1.0);
     }
     if (u.grain > 0.005) {

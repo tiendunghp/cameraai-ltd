@@ -15,18 +15,39 @@ final class LocationWatermarkManager: NSObject, ObservableObject, CLLocationMana
     private var lastGeocodedCoord: CLLocationCoordinate2D?
     private var clockTimer: Timer?
 
+    private static let dateTimeFormatter: DateFormatter = {
+        let f = DateFormatter()
+        f.dateFormat = "dd/MM/yyyy • HH:mm:ss"
+        return f
+    }()
+
     override init() {
         super.init()
         manager.delegate = self
         manager.desiredAccuracy = kCLLocationAccuracyBest
-        manager.requestWhenInUseAuthorization()
-        manager.startUpdatingLocation()
+        manager.distanceFilter = 25
+
+        switch manager.authorizationStatus {
+        case .notDetermined:
+            manager.requestWhenInUseAuthorization()
+        case .authorizedWhenInUse, .authorizedAlways:
+            manager.startUpdatingLocation()
+        case .denied, .restricted:
+            locationName = "Chưa bật quyền GPS"
+        @unknown default:
+            break
+        }
 
         clockTimer = Timer.scheduledTimer(withTimeInterval: 1.0, repeats: true) { [weak self] _ in
             Task { @MainActor in
                 self?.now = Date()
             }
         }
+    }
+
+    deinit {
+        clockTimer?.invalidate()
+        manager.stopUpdatingLocation()
     }
 
     var formattedCoordinates: String {
@@ -37,9 +58,24 @@ final class LocationWatermarkManager: NSObject, ObservableObject, CLLocationMana
     }
 
     var formattedDateTime: String {
-        let f = DateFormatter()
-        f.dateFormat = "dd/MM/yyyy • HH:mm:ss"
-        return f.string(from: now)
+        Self.dateTimeFormatter.string(from: now)
+    }
+
+    nonisolated func locationManagerDidChangeAuthorization(_ manager: CLLocationManager) {
+        let status = manager.authorizationStatus
+        Task { @MainActor in
+            switch status {
+            case .authorizedWhenInUse, .authorizedAlways:
+                if self.locationName == "Chưa bật quyền GPS" {
+                    self.locationName = "Đang định vị GPS..."
+                }
+                self.manager.startUpdatingLocation()
+            case .denied, .restricted:
+                self.locationName = "Chưa bật quyền GPS"
+            default:
+                break
+            }
+        }
     }
 
     nonisolated func locationManager(_ manager: CLLocationManager, didUpdateLocations locations: [CLLocation]) {
@@ -67,7 +103,7 @@ final class LocationWatermarkManager: NSObject, ObservableObject, CLLocationMana
         }
     }
 
-    /// Stamps GPS coordinates, location name, date/time, and camera brand simulation onto the photo
+    /// Stamps GPS coordinates, location name, date/time, and camera brand simulation onto an upright photo.
     func stamp(
         image: UIImage,
         profile: FilmProfile,
@@ -76,16 +112,23 @@ final class LocationWatermarkManager: NSObject, ObservableObject, CLLocationMana
         shutter: String,
         config: WatermarkConfig
     ) -> UIImage {
-        guard config.enabled else { return image }
+        let upright = image.normalizedUp()
+        guard config.enabled else { return upright }
 
-        let size = image.size
+        let size = CGSize(width: upright.size.width * upright.scale, height: upright.size.height * upright.scale)
+        guard size.width > 0, size.height > 0 else { return upright }
+
         let isLeicaBar = config.style == .leicaBar
         let barHeight: CGFloat = isLeicaBar ? max(90, size.height * 0.1) : 0
         let finalSize = CGSize(width: size.width, height: size.height + barHeight)
 
-        let renderer = UIGraphicsImageRenderer(size: finalSize)
+        let format = UIGraphicsImageRendererFormat()
+        format.scale = 1.0
+        format.opaque = true
+        let renderer = UIGraphicsImageRenderer(size: finalSize, format: format)
+
         return renderer.image { ctx in
-            image.draw(in: CGRect(origin: .zero, size: size))
+            upright.draw(in: CGRect(origin: .zero, size: size))
             let cg = ctx.cgContext
             let pad = size.width * 0.036
             let fontSize = max(14, size.width * 0.024)
@@ -110,16 +153,30 @@ final class LocationWatermarkManager: NSObject, ObservableObject, CLLocationMana
                     )
                 }
 
-                let metaRight = "\(lensLabel) • \(shutter) • ISO \(iso)  |  \(formattedDateTime)"
-                let locRight = "\(locationName) • \(formattedCoordinates)"
                 let rightAttrs: [NSAttributedString.Key: Any] = [
-                    .font: UIFont.monospacedSystemFont(ofSize: fontSize * 0.74, weight: .medium),
+                    .font: UIFont.monospacedSystemFont(ofSize: fontSize * 0.70, weight: .medium),
                     .foregroundColor: UIColor(white: 0.85, alpha: 1)
                 ]
+                var topRightParts = ["\(lensLabel) • \(shutter) • ISO \(iso)"]
+                if config.showDateTime { topRightParts.append(formattedDateTime) }
+                let metaRight = topRightParts.joined(separator: "  |  ")
                 let metaSize = metaRight.size(withAttributes: rightAttrs)
-                metaRight.draw(at: CGPoint(x: size.width - pad - metaSize.width, y: size.height + barHeight * 0.24), withAttributes: rightAttrs)
-                let locSize = locRight.size(withAttributes: rightAttrs)
-                locRight.draw(at: CGPoint(x: size.width - pad - locSize.width, y: size.height + barHeight * 0.56), withAttributes: rightAttrs)
+                metaRight.draw(
+                    at: CGPoint(x: max(pad, size.width - pad - metaSize.width), y: size.height + barHeight * 0.24),
+                    withAttributes: rightAttrs
+                )
+
+                var bottomRightParts: [String] = []
+                if config.showLocationName { bottomRightParts.append(locationName) }
+                if config.showCoordinates { bottomRightParts.append(formattedCoordinates) }
+                if !bottomRightParts.isEmpty {
+                    let locRight = bottomRightParts.joined(separator: " • ")
+                    let locSize = locRight.size(withAttributes: rightAttrs)
+                    locRight.draw(
+                        at: CGPoint(x: max(pad, size.width - pad - locSize.width), y: size.height + barHeight * 0.56),
+                        withAttributes: rightAttrs
+                    )
+                }
             } else {
                 var lines: [String] = []
                 if config.showDateTime { lines.append(formattedDateTime) }
@@ -128,6 +185,7 @@ final class LocationWatermarkManager: NSObject, ObservableObject, CLLocationMana
                 if config.showProfileBadge {
                     lines.append("\(profile.brand.rawValue) \(profile.name) • \(lensLabel) • \(shutter) • ISO \(iso)")
                 }
+                guard !lines.isEmpty else { return }
 
                 let color: UIColor = config.style == .filmQuartz
                     ? UIColor(red: 1.0, green: 0.60, blue: 0.22, alpha: 0.96)
@@ -137,13 +195,14 @@ final class LocationWatermarkManager: NSObject, ObservableObject, CLLocationMana
                     .foregroundColor: color
                 ]
 
-                let lineH = fontSize * 1.15
+                let lineH = fontSize * 1.18
+                let maxTextW = lines.map { $0.size(withAttributes: attrs).width }.max() ?? 0
                 let boxH = CGFloat(lines.count) * lineH + pad * 0.7
-                let boxW = min(size.width - pad * 2, size.width * 0.82)
+                let boxW = min(size.width - pad * 2, maxTextW + pad * 0.95)
                 let boxRect = CGRect(x: pad, y: size.height - pad - boxH, width: boxW, height: boxH)
 
                 if config.style == .minimalHUD {
-                    let bgPath = UIBezierPath(roundedRect: boxRect, cornerRadius: 12)
+                    let bgPath = UIBezierPath(roundedRect: boxRect, cornerRadius: max(12, size.width * 0.015))
                     UIColor.black.withAlphaComponent(0.58).setFill()
                     bgPath.fill()
                 }
