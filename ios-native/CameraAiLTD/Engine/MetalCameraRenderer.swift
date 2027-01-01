@@ -17,8 +17,8 @@ final class MetalCameraRenderer: NSObject, MTKViewDelegate {
     private var uniforms: ColorGradeUniforms
     private let startDate = Date()
 
-    init?() {
-        guard let dev = MTLCreateSystemDefaultDevice(),
+    init?(preferredDevice: MTLDevice? = MTLCreateSystemDefaultDevice()) {
+        guard let dev = preferredDevice,
               let queue = dev.makeCommandQueue(),
               let lib = dev.makeDefaultLibrary(),
               let vFn = lib.makeFunction(name: "cameraVertexShader"),
