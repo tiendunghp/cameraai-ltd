@@ -27,7 +27,11 @@ export function useCamera(): CameraStreamState {
 
   const stopStream = useCallback(() => {
     if (streamRef.current) {
-      streamRef.current.getTracks().forEach((t) => t.stop());
+      try {
+        streamRef.current.getTracks().forEach((t) => t.stop());
+      } catch {
+        // Bỏ qua lỗi dừng track
+      }
       streamRef.current = null;
     }
     setIsLiveCamera(false);
@@ -41,51 +45,95 @@ export function useCamera(): CameraStreamState {
 
     let cancelled = false;
 
+    async function acquireStream(): Promise<MediaStream> {
+      // Ưu tiên độ phân giải tối ưu RAM cho iPhone 11 Pro Max & iOS PWA, có fallback nhiều tầng
+      const attempts: MediaStreamConstraints[] = [
+        {
+          audio: false,
+          video: {
+            facingMode: { ideal: facingMode },
+            width: { ideal: 1280 },
+            height: { ideal: 960 }
+          }
+        },
+        {
+          audio: false,
+          video: { facingMode }
+        },
+        {
+          audio: false,
+          video: true
+        }
+      ];
+
+      let lastErr: unknown;
+      for (const c of attempts) {
+        try {
+          return await navigator.mediaDevices.getUserMedia(c);
+        } catch (err) {
+          lastErr = err;
+        }
+      }
+      throw lastErr;
+    }
+
     async function start() {
       stopStream();
       if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
-        setCameraError('Trình duyệt không hỗ trợ Camera API — đang chạy Live Demo Scene');
+        setCameraError('Trình duyệt chưa cấp quyền Camera — đang chạy khung cảnh mẫu');
         return;
       }
 
       try {
-        const constraints: MediaStreamConstraints = {
-          audio: false,
-          video: {
-            facingMode: { ideal: facingMode },
-            width: { ideal: 1920 },
-            height: { ideal: 1440 }
-          }
-        };
-        const stream = await navigator.mediaDevices.getUserMedia(constraints);
+        const stream = await acquireStream();
         if (cancelled) {
           stream.getTracks().forEach((t) => t.stop());
           return;
         }
         streamRef.current = stream;
-        if (videoRef.current) {
-          videoRef.current.srcObject = stream;
-          await videoRef.current.play().catch(() => {});
+        const vid = videoRef.current;
+        if (vid) {
+          vid.setAttribute('playsinline', 'true');
+          vid.setAttribute('webkit-playsinline', 'true');
+          vid.muted = true;
+          vid.srcObject = stream;
+          await vid.play().catch(() => {});
         }
         setIsLiveCamera(true);
         setCameraError(null);
 
-        // Check torch capability (iPhone Safari / Android Chrome)
-        const track = stream.getVideoTracks()[0];
-        const caps = track?.getCapabilities ? (track.getCapabilities() as { torch?: boolean }) : {};
-        setTorchSupported(Boolean(caps.torch));
+        try {
+          const track = stream.getVideoTracks()[0];
+          const caps = track?.getCapabilities ? (track.getCapabilities() as { torch?: boolean }) : {};
+          setTorchSupported(Boolean(caps?.torch));
+        } catch {
+          setTorchSupported(false);
+        }
         setTorchEnabled(false);
       } catch {
         if (!cancelled) {
           setIsLiveCamera(false);
-          setCameraError('Không tìm thấy camera hoặc chưa cấp quyền — đang chạy Live Scene');
+          setCameraError('Chưa bật quyền Camera — chạm nút Bật Camera để thử lại');
         }
       }
     }
 
     start();
+
+    // Khi quay lại ứng dụng iPhone PWA từ nền, tự khởi động lại luồng camera mượt mà
+    const onVisChange = () => {
+      if (document.visibilityState === 'visible' && !cancelled && !useDemoMode) {
+        const track = streamRef.current?.getVideoTracks()[0];
+        if (!track || track.readyState !== 'live') {
+          start();
+        }
+      }
+    };
+    document.addEventListener('visibilitychange', onVisChange);
+
     return () => {
       cancelled = true;
+      document.removeEventListener('visibilitychange', onVisChange);
       stopStream();
     };
   }, [facingMode, useDemoMode, attempt, stopStream]);
@@ -104,7 +152,7 @@ export function useCamera(): CameraStreamState {
           advanced: [{ torch: next } as MediaTrackConstraintSet]
         });
       } catch {
-        // Fallback visual flash indicator
+        // Fallback visual indicator
       }
     }
   }, [torchEnabled, torchSupported]);

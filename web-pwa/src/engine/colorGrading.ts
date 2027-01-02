@@ -206,16 +206,31 @@ export class WebGLColorRenderer {
   private uniforms: Record<string, WebGLUniformLocation | null> = {};
   private startTime = performance.now();
 
+  private contextLost = false;
+  private onContextLost = (e: Event) => {
+    e.preventDefault();
+    this.contextLost = true;
+    this.gl = null;
+    this.program = null;
+  };
+
   constructor(canvas: HTMLCanvasElement) {
     this.canvas = canvas;
-    this.initGL();
+    this.canvas.addEventListener('webglcontextlost', this.onContextLost, false);
+    try {
+      this.initGL();
+    } catch {
+      this.gl = null;
+      this.program = null;
+    }
   }
 
   private initGL() {
     const gl = this.canvas.getContext('webgl2', {
       preserveDrawingBuffer: true,
       antialias: false,
-      alpha: false
+      alpha: false,
+      powerPreference: 'default'
     });
     if (!gl) return;
     this.gl = gl;
@@ -297,19 +312,25 @@ export class WebGLColorRenderer {
     const merged = mergeGradeOptions(options);
     const gl = this.gl;
 
-    if (!gl || !this.program || !this.tex || !this.vao) {
-      // Seamless Canvas2D fallback
+    if (this.contextLost || !gl || !this.program || !this.tex || !this.vao) {
+      // Seamless Canvas2D fallback when WebGL2 is unavailable or dropped by iOS
       renderFallback2D(this.canvas, source, merged, options);
       return;
     }
 
-    gl.viewport(0, 0, this.canvas.width, this.canvas.height);
-    gl.useProgram(this.program);
-    gl.bindVertexArray(this.vao);
+    try {
+      gl.viewport(0, 0, this.canvas.width, this.canvas.height);
+      gl.useProgram(this.program);
+      gl.bindVertexArray(this.vao);
 
-    gl.activeTexture(gl.TEXTURE0);
-    gl.bindTexture(gl.TEXTURE_2D, this.tex);
-    gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, source);
+      gl.activeTexture(gl.TEXTURE0);
+      gl.bindTexture(gl.TEXTURE_2D, this.tex);
+      gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, source);
+    } catch {
+      this.contextLost = true;
+      renderFallback2D(this.canvas, source, merged, options);
+      return;
+    }
 
     const u = this.uniforms;
     gl.uniform1i(u.u_tex, 0);
@@ -347,10 +368,17 @@ export class WebGLColorRenderer {
   }
 
   public dispose() {
+    this.canvas.removeEventListener('webglcontextlost', this.onContextLost);
     if (this.gl) {
-      if (this.tex) this.gl.deleteTexture(this.tex);
-      if (this.program) this.gl.deleteProgram(this.program);
-      if (this.vao) this.gl.deleteVertexArray(this.vao);
+      try {
+        if (this.tex) this.gl.deleteTexture(this.tex);
+        if (this.program) this.gl.deleteProgram(this.program);
+        if (this.vao) this.gl.deleteVertexArray(this.vao);
+      } catch {
+        // Ignore cleanup errors on lost context
+      }
+      this.gl = null;
+      this.program = null;
     }
   }
 }
@@ -405,14 +433,22 @@ function renderFallback2D(
   ctx.restore();
 }
 
+// Single persistent scratch canvas (prevents iOS WebKit canvas memory exhaustion)
+let histogramScratchCanvas: HTMLCanvasElement | null = null;
+let histogramScratchCtx: CanvasRenderingContext2D | null = null;
+
 export function computeHistogram(
   canvas: HTMLCanvasElement,
   bins = 32
 ): { r: number[]; g: number[]; b: number[]; luma: number[] } {
-  const sample = document.createElement('canvas');
-  sample.width = 64;
-  sample.height = 48;
-  const ctx = sample.getContext('2d', { willReadFrequently: true });
+  if (!histogramScratchCanvas) {
+    histogramScratchCanvas = document.createElement('canvas');
+    histogramScratchCanvas.width = 48;
+    histogramScratchCanvas.height = 36;
+    histogramScratchCtx = histogramScratchCanvas.getContext('2d', { willReadFrequently: true });
+  }
+  const sample = histogramScratchCanvas;
+  const ctx = histogramScratchCtx;
   const r = new Array<number>(bins).fill(0);
   const g = new Array<number>(bins).fill(0);
   const b = new Array<number>(bins).fill(0);

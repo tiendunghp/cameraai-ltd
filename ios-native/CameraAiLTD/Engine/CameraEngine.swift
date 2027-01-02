@@ -23,6 +23,7 @@ final class CameraEngine: NSObject, ObservableObject {
 
     let session = AVCaptureSession()
     let renderer = MetalCameraRenderer()
+    let tracker = AITrackingEngine()
 
     private let sessionQueue = DispatchQueue(label: "ltd.cameraai.session")
     private let videoOutput = AVCaptureVideoDataOutput()
@@ -40,11 +41,22 @@ final class CameraEngine: NSObject, ObservableObject {
     }
 
     func start() {
-        sessionQueue.async {
-            if !self.session.isRunning {
-                self.session.startRunning()
-                DispatchQueue.main.async { self.isSessionRunning = true }
+        switch AVCaptureDevice.authorizationStatus(for: .video) {
+        case .authorized:
+            sessionQueue.async {
+                if !self.session.isRunning {
+                    self.session.startRunning()
+                    DispatchQueue.main.async { self.isSessionRunning = true }
+                }
             }
+        case .notDetermined:
+            AVCaptureDevice.requestAccess(for: .video) { granted in
+                guard granted else { return }
+                self.configureSession()
+                self.start()
+            }
+        default:
+            break
         }
     }
 
@@ -206,6 +218,9 @@ extension CameraEngine: AVCaptureVideoDataOutputSampleBufferDelegate {
     func captureOutput(_ output: AVCaptureOutput, didOutput sampleBuffer: CMSampleBuffer, from connection: AVCaptureConnection) {
         guard let pixelBuffer = CMSampleBufferGetImageBuffer(sampleBuffer) else { return }
         renderer?.updateFrame(pixelBuffer)
+        tracker.process(pixelBuffer: pixelBuffer) { [weak self] center in
+            self?.lockFocusAndExposure(at: center)
+        }
     }
 }
 

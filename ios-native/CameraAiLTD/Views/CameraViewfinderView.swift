@@ -70,7 +70,23 @@ struct CameraViewfinderView: View {
 
                 Spacer()
 
-                HStack(spacing: 8) {
+                HStack(spacing: 6) {
+                    Button {
+                        camera.tracker.isEnabled.toggle()
+                        if !camera.tracker.isEnabled { camera.tracker.reset() }
+                        HapticsManager.shared.lensSwitch(enabled: app.hapticsEnabled)
+                    } label: {
+                        HStack(spacing: 3) {
+                            Image(systemName: "viewfinder")
+                            Text("AI Track")
+                        }
+                        .font(.system(size: 10, weight: .bold))
+                        .foregroundColor(camera.tracker.isEnabled ? .green : .white)
+                        .padding(.horizontal, 8)
+                        .frame(height: 30)
+                        .background(.ultraThinMaterial, in: Capsule())
+                    }
+
                     Button {
                         camera.flashEnabled.toggle()
                         HapticsManager.shared.dialTick(enabled: app.hapticsEnabled)
@@ -105,6 +121,9 @@ struct CameraViewfinderView: View {
                             focusPoint = pt
                             let norm = CGPoint(x: pt.x / max(1, geo.size.width), y: pt.y / max(1, geo.size.height))
                             camera.lockFocusAndExposure(at: norm)
+                            if camera.tracker.isEnabled {
+                                camera.tracker.lockAt(normalizedTopLeft: norm)
+                            }
                             HapticsManager.shared.dialTick(enabled: app.hapticsEnabled)
                         }
                         .gesture(
@@ -170,8 +189,29 @@ struct CameraViewfinderView: View {
                     }
                     .padding(10)
 
+                    // Khung Tracking AI bám nét chủ thể
+                    if camera.tracker.isEnabled, let rect = camera.tracker.trackedRect {
+                        let w = rect.width * geo.size.width
+                        let h = rect.height * geo.size.height
+                        let cx = rect.midX * geo.size.width
+                        let cy = rect.midY * geo.size.height
+                        ZStack(alignment: .top) {
+                            RoundedRectangle(cornerRadius: 8)
+                                .stroke(Color.green, lineWidth: 2)
+                                .frame(width: w, height: h)
+                            Text("✦ \(camera.tracker.statusLabel) • \(camera.tracker.confidence)%")
+                                .font(.system(size: 9.5, weight: .bold, design: .monospaced))
+                                .foregroundColor(.green)
+                                .padding(.horizontal, 6)
+                                .padding(.vertical, 2)
+                                .background(.ultraThinMaterial, in: Capsule())
+                                .offset(y: -22)
+                        }
+                        .position(x: cx, y: cy)
+                    }
+
                     // Focus Reticle
-                    if let pt = focusPoint {
+                    if let pt = focusPoint, !camera.tracker.isEnabled {
                         Circle()
                             .stroke(amber, lineWidth: 1.5)
                             .frame(width: 56, height: 56)

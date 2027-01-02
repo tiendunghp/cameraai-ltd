@@ -18,7 +18,9 @@ import {
   Video,
   Check,
   Mic,
-  Grid3X3
+  Grid3X3,
+  Crosshair,
+  X
 } from 'lucide-react';
 import {
   AppSettings,
@@ -36,6 +38,7 @@ import { WebGLColorRenderer, computeHistogram } from '../engine/colorGrading';
 import { drawLiveDemoScene } from '../engine/demoScene';
 import { applyPhotoWatermark, formatCoordCompact, formatDateTimeVN } from '../engine/watermark';
 import { analyzeComposition, CompositionAnalysis } from '../engine/compositionAI';
+import { AITrackerEngine, TrackingState } from '../engine/aiTracker';
 import { detectDeviceCapabilities } from '../engine/deviceProfile';
 import { Haptics } from '../engine/haptics';
 import { useCamera } from '../hooks/useCamera';
@@ -119,7 +122,20 @@ export const CameraViewfinder: React.FC<CameraViewfinderProps> = ({
   const [recordSeconds, setRecordSeconds] = useState(0);
   const [longExpProgress, setLongExpProgress] = useState<number | null>(null);
 
-  // Live histogram & AI composition state
+  // Live histogram, AI composition & AI Tracking state
+  const [trackingEnabled, setTrackingEnabled] = useState(false);
+  const [trackingState, setTrackingState] = useState<TrackingState>({
+    enabled: false,
+    status: 'idle',
+    x: 0.5,
+    y: 0.5,
+    w: 0.24,
+    h: 0.28,
+    confidence: 0,
+    label: 'Chủ thể AI',
+    edgeHint: null
+  });
+  const trackerRef = useRef<AITrackerEngine | null>(null);
   const [histogram, setHistogram] = useState({
     r: new Array(32).fill(0),
     g: new Array(32).fill(0),
@@ -202,32 +218,58 @@ export const CameraViewfinder: React.FC<CameraViewfinderProps> = ({
     [settings.hapticsEnabled, showToast]
   );
 
-  // Main 60fps WebGL2 live camera + brand simulation render loop
+  // Lưu toàn bộ tham số render vào Ref để vòng lặp WebGL chỉ khởi tạo 1 LẦN DUY NHẤT (chống văng WebKit trên iPhone 11 Pro Max)
+  const renderStateRef = useRef({
+    isLiveCamera: camera.isLiveCamera,
+    facingMode: camera.facingMode,
+    activeProfile,
+    manual,
+    zoom,
+    showHistogram: settings.showHistogram,
+    aiCompositionEnabled: settings.aiCompositionEnabled,
+    trackingEnabled
+  });
+  renderStateRef.current = {
+    isLiveCamera: camera.isLiveCamera,
+    facingMode: camera.facingMode,
+    activeProfile,
+    manual,
+    zoom,
+    showHistogram: settings.showHistogram,
+    aiCompositionEnabled: settings.aiCompositionEnabled,
+    trackingEnabled
+  };
+
+  // Vòng lặp WebGL2 ổn định cao cho iOS (tạo 1 lần duy nhất, bộ đệm 540x720 tiết kiệm 44% VRAM cho iPhone 11 Pro Max)
   useEffect(() => {
     const canvas = displayCanvasRef.current;
     if (!canvas) return;
-    canvas.width = 720;
-    canvas.height = 960;
+    canvas.width = 540;
+    canvas.height = 720;
 
     const srcCanvas = document.createElement('canvas');
-    srcCanvas.width = 720;
-    srcCanvas.height = 960;
+    srcCanvas.width = 540;
+    srcCanvas.height = 720;
     sourceCanvasRef.current = srcCanvas;
 
     const renderer = new WebGLColorRenderer(canvas);
     rendererRef.current = renderer;
 
+    const tracker = new AITrackerEngine();
+    trackerRef.current = tracker;
+
     let rafId = 0;
     let lastAnalysis = 0;
+    let lastTrack = 0;
     const startMs = performance.now();
 
     const renderFrame = (now: number) => {
+      const st = renderStateRef.current;
       const sctx = srcCanvas.getContext('2d');
       const video = camera.videoRef.current;
 
       if (sctx) {
-        if (camera.isLiveCamera && video && video.readyState >= 2 && video.videoWidth > 0) {
-          // Center-crop live video feed with optical zoom factor
+        if (st.isLiveCamera && video && video.readyState >= 2 && video.videoWidth > 0) {
           const vw = video.videoWidth;
           const vh = video.videoHeight;
           const targetAspect = srcCanvas.width / srcCanvas.height;
@@ -239,44 +281,53 @@ export const CameraViewfinder: React.FC<CameraViewfinderProps> = ({
           } else {
             cropH = vw / targetAspect;
           }
-          const effZoom = Math.max(1.0, zoom);
+          const effZoom = Math.max(1.0, st.zoom);
           const zw = cropW / effZoom;
           const zh = cropH / effZoom;
           const sx = (vw - zw) * 0.5;
           const sy = (vh - zh) * 0.5;
-          sctx.drawImage(video, sx, sy, zw, zh, 0, 0, srcCanvas.width, srcCanvas.height);
+          try {
+            sctx.drawImage(video, sx, sy, zw, zh, 0, 0, srcCanvas.width, srcCanvas.height);
+          } catch {
+            // Bỏ qua frame video chưa sẵn sàng trên iOS
+          }
         } else {
-          drawLiveDemoScene(srcCanvas, (now - startMs) * 0.001, zoom);
+          drawLiveDemoScene(srcCanvas, (now - startMs) * 0.001, st.zoom);
         }
       }
 
-      // Apply Natural Look zero-processing softening if enabled
-      const effectiveParams = manual.naturalLook
+      const effectiveParams = st.manual.naturalLook
         ? {
-            ...activeProfile.params,
-            sharpness: Math.min(activeProfile.params.sharpness, -0.05)
+            ...st.activeProfile.params,
+            sharpness: Math.min(st.activeProfile.params.sharpness, -0.05)
           }
-        : activeProfile.params;
+        : st.activeProfile.params;
 
-      // ISO brightness hint in Manual Mode
-      const isoEv = manual.enabled ? Math.log2(manual.iso / 100) * 0.16 : 0;
+      const isoEv = st.manual.enabled ? Math.log2(st.manual.iso / 100) * 0.16 : 0;
 
       renderer.render(srcCanvas, {
         params: effectiveParams,
         intensity: 1.0,
-        evOffset: manual.ev + isoEv,
-        wbKelvin: manual.enabled ? manual.whiteBalance : 5500,
-        focusPeaking: manual.focusPeaking,
-        mirrorX: camera.isLiveCamera && camera.facingMode === 'user'
+        evOffset: st.manual.ev + isoEv,
+        wbKelvin: st.manual.enabled ? st.manual.whiteBalance : 5500,
+        focusPeaking: st.manual.focusPeaking,
+        mirrorX: st.isLiveCamera && st.facingMode === 'user'
       });
 
-      // Periodic lightweight histogram + AI composition analysis (every 350ms)
-      if (now - lastAnalysis > 350) {
+      // Cập nhật Tracking AI ~16 lần/giây (nhẹ RAM, bám nét cực mượt)
+      if (st.trackingEnabled && now - lastTrack > 65) {
+        lastTrack = now;
+        const tracked = tracker.update(canvas);
+        setTrackingState(tracked);
+      }
+
+      // Cập nhật biểu đồ sáng & AI bố cục mỗi 450ms (tái sử dụng 1 canvas nhỏ, không rò rỉ bộ nhớ iOS)
+      if (now - lastAnalysis > 450) {
         lastAnalysis = now;
-        if (settings.showHistogram) {
+        if (st.showHistogram) {
           setHistogram(computeHistogram(canvas, 32));
         }
-        if (settings.aiCompositionEnabled) {
+        if (st.aiCompositionEnabled) {
           const subtleSimulatedTilt =
             tiltRef.current !== 0 ? tiltRef.current : Math.sin(now * 0.0005) * 1.1;
           setComposition(analyzeComposition(canvas, subtleSimulatedTilt));
@@ -291,21 +342,7 @@ export const CameraViewfinder: React.FC<CameraViewfinderProps> = ({
       cancelAnimationFrame(rafId);
       renderer.dispose();
     };
-  }, [
-    camera.isLiveCamera,
-    camera.facingMode,
-    camera.videoRef,
-    activeProfile,
-    manual.ev,
-    manual.iso,
-    manual.whiteBalance,
-    manual.enabled,
-    manual.focusPeaking,
-    manual.naturalLook,
-    zoom,
-    settings.showHistogram,
-    settings.aiCompositionEnabled
-  ]);
+  }, [camera.videoRef]);
 
   // Compute cropped output canvas matching user's chosen aspect ratio
   const buildCroppedFrame = useCallback((): HTMLCanvasElement | null => {
@@ -549,7 +586,17 @@ export const CameraViewfinder: React.FC<CameraViewfinderProps> = ({
     };
     const rx = ((e.clientX - rect.left) / rect.width) * 100;
     const ry = ((e.clientY - rect.top) / rect.height) * 100;
+    const normX = Math.max(0.1, Math.min(0.9, rx / 100));
+    const normY = Math.max(0.1, Math.min(0.9, ry / 100));
     setFocusPoint({ x: Math.max(12, Math.min(88, rx)), y: Math.max(12, Math.min(88, ry)) });
+
+    // Nếu đang bật Tracking AI, chạm vào bất kỳ chủ thể nào sẽ khóa bám nét ngay vào đối tượng đó
+    if (trackingEnabled && displayCanvasRef.current && trackerRef.current) {
+      const locked = trackerRef.current.lockTargetAt(displayCanvasRef.current, normX, normY);
+      setTrackingState(locked);
+      Haptics.lensSwitch(settings.hapticsEnabled);
+      showToast('Tracking AI • Đã khóa bám nét chủ thể');
+    }
   };
 
   const handleViewfinderPointerMove = (e: React.PointerEvent<HTMLDivElement>) => {
@@ -647,8 +694,22 @@ export const CameraViewfinder: React.FC<CameraViewfinderProps> = ({
         paddingBottom: 'var(--safe-bottom)'
       }}
     >
-      {/* Hidden physical video source element */}
-      <video ref={camera.videoRef} playsInline muted autoPlay style={{ display: 'none' }} />
+      {/* Thẻ video camera luôn tồn tại kích thước 1px để iOS Safari/PWA giải mã luồng camera thật */}
+      <video
+        ref={camera.videoRef}
+        playsInline
+        muted
+        autoPlay
+        style={{
+          position: 'fixed',
+          width: 1,
+          height: 1,
+          opacity: 0.001,
+          pointerEvents: 'none',
+          left: -10,
+          top: -10
+        }}
+      />
 
       {/* ══════════════════════════════════════════════════
           TIER 1: TOP STATUS BAR (Glanceable, minimal tap)
@@ -748,8 +809,44 @@ export const CameraViewfinder: React.FC<CameraViewfinderProps> = ({
           </div>
         )}
 
-        {/* Top-Right: Flash + Histogram Toggle + Settings */}
+        {/* Top-Right: Tracking AI + Flash + Histogram Toggle + Settings */}
         <div style={{ display: 'flex', alignItems: 'center', gap: 5 }}>
+          <button
+            onClick={() => {
+              const next = !trackingEnabled;
+              setTrackingEnabled(next);
+              Haptics.lensSwitch(settings.hapticsEnabled);
+              if (next && displayCanvasRef.current && trackerRef.current) {
+                trackerRef.current.reset();
+                const locked = trackerRef.current.autoLockSubject(displayCanvasRef.current);
+                setTrackingState(locked);
+                showToast('Tracking AI: BẬT (chạm chủ thể để khóa nét)');
+              } else {
+                trackerRef.current?.reset();
+                setTrackingState((s) => ({ ...s, enabled: false, status: 'idle' }));
+                showToast('Tracking AI: TẮT');
+              }
+            }}
+            className="glass-pill"
+            title="Tracking AI — Bám nét chủ thể tự động"
+            style={{
+              height: 30,
+              padding: '0 8px',
+              borderRadius: 99,
+              border: trackingEnabled ? '1px solid #34d399' : '1px solid rgba(255,255,255,0.12)',
+              background: trackingEnabled ? 'rgba(16, 185, 129, 0.22)' : 'rgba(16, 16, 20, 0.72)',
+              color: trackingEnabled ? '#6ee7b7' : 'rgba(255,255,255,0.82)',
+              display: 'flex',
+              alignItems: 'center',
+              gap: 4,
+              fontSize: 10,
+              fontWeight: 700,
+              cursor: 'pointer'
+            }}
+          >
+            <Crosshair size={13} />
+            <span>AI Track</span>
+          </button>
           <button
             onClick={() => {
               Haptics.dialTick(settings.hapticsEnabled);
@@ -983,8 +1080,103 @@ export const CameraViewfinder: React.FC<CameraViewfinderProps> = ({
           </>
         )}
 
+        {/* ── LỚP PHỦ TRACKING AI BÁM NÉT CHỦ THỂ THỜI GIAN THỰC ── */}
+        {trackingEnabled && trackingState.status !== 'idle' && (
+          <div
+            style={{
+              position: 'absolute',
+              left: `${trackingState.x * 100}%`,
+              top: `${trackingState.y * 100}%`,
+              width: `${trackingState.w * 100}%`,
+              height: `${trackingState.h * 100}%`,
+              transform: 'translate(-50%, -50%)',
+              pointerEvents: 'none',
+              transition: 'left 70ms linear, top 70ms linear',
+              zIndex: 18
+            }}
+          >
+            {/* 4 góc khung bám nét kiểu máy ảnh Sony/Canon Pro */}
+            <div style={{ position: 'absolute', top: 0, left: 0, width: 16, height: 16, borderTop: `2.5px solid ${trackingState.status === 'locked' ? '#34d399' : '#f5b82e'}`, borderLeft: `2.5px solid ${trackingState.status === 'locked' ? '#34d399' : '#f5b82e'}`, borderTopLeftRadius: 5 }} />
+            <div style={{ position: 'absolute', top: 0, right: 0, width: 16, height: 16, borderTop: `2.5px solid ${trackingState.status === 'locked' ? '#34d399' : '#f5b82e'}`, borderRight: `2.5px solid ${trackingState.status === 'locked' ? '#34d399' : '#f5b82e'}`, borderTopRightRadius: 5 }} />
+            <div style={{ position: 'absolute', bottom: 0, left: 0, width: 16, height: 16, borderBottom: `2.5px solid ${trackingState.status === 'locked' ? '#34d399' : '#f5b82e'}`, borderLeft: `2.5px solid ${trackingState.status === 'locked' ? '#34d399' : '#f5b82e'}`, borderBottomLeftRadius: 5 }} />
+            <div style={{ position: 'absolute', bottom: 0, right: 0, width: 16, height: 16, borderBottom: `2.5px solid ${trackingState.status === 'locked' ? '#34d399' : '#f5b82e'}`, borderRight: `2.5px solid ${trackingState.status === 'locked' ? '#34d399' : '#f5b82e'}`, borderBottomRightRadius: 5 }} />
+
+            {/* Tâm chữ thập nhỏ */}
+            <div style={{ position: 'absolute', left: '50%', top: '50%', width: 6, height: 6, borderRadius: '50%', transform: 'translate(-50%, -50%)', background: trackingState.status === 'locked' ? '#34d399' : '#f5b82e', boxShadow: '0 0 10px rgba(52,211,153,0.9)' }} />
+
+            {/* Nhãn trạng thái Tracking AI phía trên khung */}
+            <div
+              className="glass-pill mono-num"
+              style={{
+                position: 'absolute',
+                top: -24,
+                left: '50%',
+                transform: 'translateX(-50%)',
+                padding: '2px 8px',
+                borderRadius: 99,
+                fontSize: 9.5,
+                fontWeight: 700,
+                whiteSpace: 'nowrap',
+                color: trackingState.status === 'locked' ? '#6ee7b7' : '#fde68a',
+                border: `1px solid ${trackingState.status === 'locked' ? 'rgba(52,211,153,0.55)' : 'rgba(245,184,46,0.55)'}`,
+                display: 'flex',
+                alignItems: 'center',
+                gap: 5,
+                pointerEvents: 'auto'
+              }}
+            >
+              <span>
+                {trackingState.status === 'locked'
+                  ? `✦ ${trackingState.label} • ${trackingState.confidence}%`
+                  : 'Đang tìm chủ thể...'}
+              </span>
+              <button
+                onClick={(e) => {
+                  e.stopPropagation();
+                  setTrackingEnabled(false);
+                  trackerRef.current?.reset();
+                  setTrackingState((s) => ({ ...s, enabled: false, status: 'idle' }));
+                }}
+                style={{
+                  background: 'transparent',
+                  border: 'none',
+                  color: '#fff',
+                  padding: 0,
+                  display: 'grid',
+                  placeItems: 'center',
+                  cursor: 'pointer'
+                }}
+                title="Tắt Tracking AI"
+              >
+                <X size={10} />
+              </button>
+            </div>
+
+            {/* Gợi ý xoay máy nếu chủ thể đi sát mép khung */}
+            {trackingState.edgeHint && (
+              <div
+                className="glass-pill"
+                style={{
+                  position: 'absolute',
+                  bottom: -24,
+                  left: '50%',
+                  transform: 'translateX(-50%)',
+                  padding: '2px 8px',
+                  borderRadius: 99,
+                  fontSize: 9.5,
+                  fontWeight: 600,
+                  whiteSpace: 'nowrap',
+                  color: '#fde68a'
+                }}
+              >
+                {trackingState.edgeHint}
+              </div>
+            )}
+          </div>
+        )}
+
         {/* Focus / Exposure Lock Reticle */}
-        {focusPoint && (
+        {focusPoint && !trackingEnabled && (
           <div
             style={{
               position: 'absolute',

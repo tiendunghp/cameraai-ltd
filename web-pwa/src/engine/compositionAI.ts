@@ -9,14 +9,22 @@ export interface CompositionAnalysis {
   avgBrightness: number;
 }
 
+// Persistent tiny scratch canvas (avoids iOS Safari canvas allocation leaks)
+let compScratchCanvas: HTMLCanvasElement | null = null;
+let compScratchCtx: CanvasRenderingContext2D | null = null;
+
 export function analyzeComposition(
   canvas: HTMLCanvasElement,
   tiltDeg: number
 ): CompositionAnalysis {
-  const sample = document.createElement('canvas');
-  sample.width = 48;
-  sample.height = 36;
-  const ctx = sample.getContext('2d', { willReadFrequently: true });
+  if (!compScratchCanvas) {
+    compScratchCanvas = document.createElement('canvas');
+    compScratchCanvas.width = 48;
+    compScratchCanvas.height = 36;
+    compScratchCtx = compScratchCanvas.getContext('2d', { willReadFrequently: true });
+  }
+  const sample = compScratchCanvas;
+  const ctx = compScratchCtx;
 
   let avgBrightness = 0.5;
   let edgeEnergy = 0.1;

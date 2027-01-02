@@ -22,9 +22,10 @@ export function useGeolocation(): GeoStampData {
     return () => window.clearInterval(timer);
   }, []);
 
-  // Real GPS coordinates via Geolocation API
+  // Trì hoãn nhẹ 1.4s để tránh xung đột hộp thoại xin quyền Camera và GPS cùng lúc trên iOS PWA
   useEffect(() => {
     if (!('geolocation' in navigator)) return;
+    let watchId: number | null = null;
 
     const handlePos = async (pos: GeolocationPosition) => {
       const { latitude, longitude, accuracy, altitude } = pos.coords;
@@ -57,20 +58,29 @@ export function useGeolocation(): GeoStampData {
             }
           }
         } catch {
-          // Offline or blocked reverse geocode: keep coordinates live
+          // Ngoại tuyến vẫn giữ nguyên tọa độ GPS
         }
       }
     };
 
-    const watchId = navigator.geolocation.watchPosition(
-      handlePos,
-      () => {
-        // Keep friendly fallback coordinates so user can still preview & stamp GPS on desktop
-      },
-      { enableHighAccuracy: true, maximumAge: 10000, timeout: 8000 }
-    );
+    const delayTimer = window.setTimeout(() => {
+      try {
+        watchId = navigator.geolocation.watchPosition(
+          handlePos,
+          () => {
+            // Giữ tọa độ dự phòng khi người dùng chưa cấp quyền GPS
+          },
+          { enableHighAccuracy: false, maximumAge: 15000, timeout: 10000 }
+        );
+      } catch {
+        // Bỏ qua nếu trình duyệt hạn chế
+      }
+    }, 1400);
 
-    return () => navigator.geolocation.clearWatch(watchId);
+    return () => {
+      window.clearTimeout(delayTimer);
+      if (watchId !== null) navigator.geolocation.clearWatch(watchId);
+    };
   }, []);
 
   return geo;
