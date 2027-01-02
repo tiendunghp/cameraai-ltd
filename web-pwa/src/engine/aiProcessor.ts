@@ -200,56 +200,314 @@ export function runMagicEraserInpaint(
 }
 
 /**
- * Mở rộng khung hình AI (Outpainting cục bộ).
+ * Mở rộng vùng tích hợp AI (Similarity-Based Patch Exemplar Outpainting):
+ * Quét các dải ảnh gần biên, tìm khối texture có độ tương đồng màu & sáng cao nhất
+ * rồi đắp mở rộng ra ngoài và hòa trộn liền mạch không lộ đường nối.
  */
 export function runAIExpand(sourceImg: HTMLImageElement): string {
   const sw = sourceImg.naturalWidth || sourceImg.width;
   const sh = sourceImg.naturalHeight || sourceImg.height;
-  const padX = Math.round(sw * 0.14);
-  const padY = Math.round(sh * 0.14);
+  const padX = Math.round(sw * 0.16);
+  const padY = Math.round(sh * 0.16);
   const nw = sw + padX * 2;
   const nh = sh + padY * 2;
 
   const out = document.createElement('canvas');
   out.width = nw;
   out.height = nh;
-  const ctx = out.getContext('2d');
+  const ctx = out.getContext('2d', { willReadFrequently: true });
   if (!ctx) return sourceImg.src;
 
+  // 1. Nền màu tương đồng mờ mềm làm lớp lót liên tục ánh sáng
   ctx.save();
-  ctx.filter = 'blur(18px) saturate(1.08)';
+  ctx.filter = 'blur(22px) saturate(1.06)';
   ctx.drawImage(sourceImg, 0, 0, nw, nh);
   ctx.restore();
 
-  ctx.save();
-  ctx.filter = 'blur(3px)';
-  ctx.save();
-  ctx.translate(padX, padY);
-  ctx.scale(-1, 1);
-  ctx.drawImage(sourceImg, 0, 0, padX, sh, 0, 0, padX, sh);
-  ctx.restore();
+  // 2. Lấy các khối mẫu (exemplar patches) từ biên ảnh gốc và chọn khối tương đồng màu nhất đắp dần ra ngoài
+  const srcCanvas = document.createElement('canvas');
+  srcCanvas.width = sw;
+  srcCanvas.height = sh;
+  const sctx = srcCanvas.getContext('2d', { willReadFrequently: true })!;
+  sctx.drawImage(sourceImg, 0, 0, sw, sh);
 
-  ctx.save();
-  ctx.translate(padX + sw, padY);
-  ctx.scale(-1, 1);
-  ctx.drawImage(sourceImg, sw - padX, 0, padX, sh, -padX, 0, padX, sh);
-  ctx.restore();
+  const patch = Math.max(20, Math.round(Math.min(sw, sh) * 0.075));
+  const step = Math.max(10, Math.round(patch * 0.55));
 
-  ctx.save();
-  ctx.translate(padX, padY);
-  ctx.scale(1, -1);
-  ctx.drawImage(sourceImg, 0, 0, sw, padY, 0, 0, sw, padY);
-  ctx.restore();
+  const sampleAvg = (cx: number, cy: number) => {
+    const px = Math.max(0, Math.min(sw - patch, cx));
+    const py = Math.max(0, Math.min(sh - patch, cy));
+    const d = sctx.getImageData(px, py, 6, 6).data;
+    let r = 0, g = 0, b = 0;
+    for (let i = 0; i < d.length; i += 4) {
+      r += d[i]; g += d[i + 1]; b += d[i + 2];
+    }
+    const c = d.length / 4;
+    return [r / c, g / c, b / c];
+  };
 
-  ctx.save();
-  ctx.translate(padX, padY + sh);
-  ctx.scale(1, -1);
-  ctx.drawImage(sourceImg, 0, sh - padY, sw, padY, 0, -padY, sw, padY);
-  ctx.restore();
-  ctx.restore();
+  // Đắp biên trái & phải bằng patch tương đồng dọc theo biên tương ứng
+  for (let y = 0; y < sh; y += step) {
+    const leftRef = sampleAvg(2, y);
+    let bestLY = y;
+    let bestLD = Infinity;
+    for (let dy = -patch * 2; dy <= patch * 2; dy += step) {
+      const cy = Math.max(0, Math.min(sh - patch, y + dy));
+      const avg = sampleAvg(Math.min(sw - patch, Math.round(patch * 0.4)), cy);
+      const d = Math.abs(avg[0] - leftRef[0]) + Math.abs(avg[1] - leftRef[1]) + Math.abs(avg[2] - leftRef[2]);
+      if (d < bestLD) { bestLD = d; bestLY = cy; }
+    }
+    ctx.save();
+    ctx.globalAlpha = 0.88;
+    for (let tx = padX - patch; tx >= -patch; tx -= step) {
+      ctx.drawImage(srcCanvas, 0, bestLY, patch, patch, tx, padY + y, patch, patch);
+    }
 
+    const rightRef = sampleAvg(sw - patch - 2, y);
+    let bestRY = y;
+    let bestRD = Infinity;
+    for (let dy = -patch * 2; dy <= patch * 2; dy += step) {
+      const cy = Math.max(0, Math.min(sh - patch, y + dy));
+      const avg = sampleAvg(Math.max(0, sw - patch - Math.round(patch * 0.4)), cy);
+      const d = Math.abs(avg[0] - rightRef[0]) + Math.abs(avg[1] - rightRef[1]) + Math.abs(avg[2] - rightRef[2]);
+      if (d < bestRD) { bestRD = d; bestRY = cy; }
+    }
+    for (let tx = padX + sw - Math.round(patch * 0.3); tx < nw; tx += step) {
+      ctx.drawImage(srcCanvas, sw - patch, bestRY, patch, patch, tx, padY + y, patch, patch);
+    }
+    ctx.restore();
+  }
+
+  // Đắp biên trên & dưới bằng patch tương đồng ngang theo biên trên/dưới
+  for (let x = 0; x < sw; x += step) {
+    const topRef = sampleAvg(x, 2);
+    let bestTX = x;
+    let bestTD = Infinity;
+    for (let dx = -patch * 2; dx <= patch * 2; dx += step) {
+      const cx = Math.max(0, Math.min(sw - patch, x + dx));
+      const avg = sampleAvg(cx, Math.min(sh - patch, Math.round(patch * 0.4)));
+      const d = Math.abs(avg[0] - topRef[0]) + Math.abs(avg[1] - topRef[1]) + Math.abs(avg[2] - topRef[2]);
+      if (d < bestTD) { bestTD = d; bestTX = cx; }
+    }
+    ctx.save();
+    ctx.globalAlpha = 0.88;
+    for (let ty = padY - patch; ty >= -patch; ty -= step) {
+      ctx.drawImage(srcCanvas, bestTX, 0, patch, patch, padX + x, ty, patch, patch);
+    }
+
+    const botRef = sampleAvg(x, sh - patch - 2);
+    let bestBX = x;
+    let bestBD = Infinity;
+    for (let dx = -patch * 2; dx <= patch * 2; dx += step) {
+      const cx = Math.max(0, Math.min(sw - patch, x + dx));
+      const avg = sampleAvg(cx, Math.max(0, sh - patch - Math.round(patch * 0.4)));
+      const d = Math.abs(avg[0] - botRef[0]) + Math.abs(avg[1] - botRef[1]) + Math.abs(avg[2] - botRef[2]);
+      if (d < bestBD) { bestBD = d; bestBX = cx; }
+    }
+    for (let ty = padY + sh - Math.round(patch * 0.3); ty < nh; ty += step) {
+      ctx.drawImage(srcCanvas, bestBX, sh - patch, patch, patch, padX + x, ty, patch, patch);
+    }
+    ctx.restore();
+  }
+
+  // 3. Làm mượt nhẹ viền chuyển tiếp và đặt ảnh gốc sắc nét ở trung tâm
+  const softBorder = document.createElement('canvas');
+  softBorder.width = nw;
+  softBorder.height = nh;
+  const bctx = softBorder.getContext('2d')!;
+  bctx.filter = 'blur(4px)';
+  bctx.drawImage(out, 0, 0);
+  ctx.drawImage(softBorder, 0, 0);
   ctx.drawImage(sourceImg, padX, padY, sw, sh);
+
   return out.toDataURL('image/jpeg', 0.94);
+}
+
+/**
+ * Thêm vật thể bằng câu lệnh / giọng nói (On-device AI Object Synthesis):
+ * Hỗ trợ hoa anh đào, tuyết rơi, chim bay, mặt trăng, đèn lồng, cầu vồng, bướm bay, tia nắng, mây trắng, bokeh tim...
+ */
+export function runAIAddObject(sourceImg: HTMLImageElement, command: string): { dataUrl: string; label: string } {
+  const w = sourceImg.naturalWidth || sourceImg.width;
+  const h = sourceImg.naturalHeight || sourceImg.height;
+  const out = document.createElement('canvas');
+  out.width = w;
+  out.height = h;
+  const ctx = out.getContext('2d');
+  if (!ctx) return { dataUrl: sourceImg.src, label: 'Vật thể AI' };
+
+  ctx.drawImage(sourceImg, 0, 0, w, h);
+  const low = command.toLowerCase();
+  let label = 'Ánh sáng & hiệu ứng AI';
+
+  if (/(hoa anh đào|hoa đào|cánh hoa|hoa|cherry|flower)/.test(low)) {
+    label = 'Hoa anh đào rơi tự nhiên';
+    for (let i = 0; i < 34; i++) {
+      const px = ((i * 89 + 43) % 96) / 100 * w;
+      const py = ((i * 67 + 21) % 90) / 100 * h;
+      const r = w * (0.012 + (i % 4) * 0.0045);
+      ctx.save();
+      ctx.translate(px, py);
+      ctx.rotate(i * 0.7);
+      ctx.fillStyle = i % 2 === 0 ? 'rgba(253, 164, 175, 0.88)' : 'rgba(251, 207, 232, 0.86)';
+      for (let p = 0; p < 5; p++) {
+        ctx.rotate((Math.PI * 2) / 5);
+        ctx.beginPath();
+        ctx.ellipse(0, -r * 0.55, r * 0.36, r * 0.58, 0, 0, Math.PI * 2);
+        ctx.fill();
+      }
+      ctx.fillStyle = '#fff1f2';
+      ctx.beginPath();
+      ctx.arc(0, 0, r * 0.24, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.restore();
+    }
+  } else if (/(tuyết|mùa đông|hoa tuyết|snow)/.test(low)) {
+    label = 'Tuyết rơi mùa đông';
+    for (let i = 0; i < 75; i++) {
+      const px = ((i * 73 + 17) % 100) / 100 * w;
+      const py = ((i * 59 + 31) % 100) / 100 * h;
+      const r = w * (i % 4 === 0 ? 0.014 : 0.0045);
+      const g = ctx.createRadialGradient(px, py, 0.5, px, py, r);
+      g.addColorStop(0, 'rgba(255,255,255,0.92)');
+      g.addColorStop(1, 'rgba(255,255,255,0)');
+      ctx.fillStyle = g;
+      ctx.beginPath();
+      ctx.arc(px, py, r, 0, Math.PI * 2);
+      ctx.fill();
+    }
+  } else if (/(chim|cánh chim|bird)/.test(low)) {
+    label = 'Đàn chim bay trên bầu trời';
+    ctx.save();
+    ctx.strokeStyle = 'rgba(20, 24, 34, 0.78)';
+    ctx.lineCap = 'round';
+    const birds = [
+      { x: 0.25, y: 0.22, s: 1.0 }, { x: 0.31, y: 0.18, s: 0.8 },
+      { x: 0.36, y: 0.24, s: 0.9 }, { x: 0.62, y: 0.17, s: 1.1 },
+      { x: 0.69, y: 0.21, s: 0.75 }, { x: 0.74, y: 0.15, s: 0.65 }
+    ];
+    for (const b of birds) {
+      const bx = w * b.x;
+      const by = h * b.y;
+      const span = w * 0.028 * b.s;
+      ctx.lineWidth = Math.max(1.8, w * 0.003 * b.s);
+      ctx.beginPath();
+      ctx.moveTo(bx - span, by + span * 0.15);
+      ctx.quadraticCurveTo(bx - span * 0.45, by - span * 0.45, bx, by);
+      ctx.quadraticCurveTo(bx + span * 0.45, by - span * 0.45, bx + span, by + span * 0.15);
+      ctx.stroke();
+    }
+    ctx.restore();
+  } else if (/(trăng|mặt trăng|moon)/.test(low)) {
+    label = 'Vầng trăng tròn phát sáng';
+    const mx = w * 0.76;
+    const my = h * 0.2;
+    const mr = w * 0.075;
+    const halo = ctx.createRadialGradient(mx, my, mr * 0.7, mx, my, mr * 3.2);
+    halo.addColorStop(0, 'rgba(255, 250, 224, 0.65)');
+    halo.addColorStop(0.45, 'rgba(254, 240, 180, 0.22)');
+    halo.addColorStop(1, 'rgba(254, 240, 180, 0)');
+    ctx.fillStyle = halo;
+    ctx.beginPath();
+    ctx.arc(mx, my, mr * 3.2, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.fillStyle = '#fffbeb';
+    ctx.beginPath();
+    ctx.arc(mx, my, mr, 0, Math.PI * 2);
+    ctx.fill();
+  } else if (/(đèn lồng|lồng đèn|lantern)/.test(low)) {
+    label = 'Đèn lồng đỏ Hội An ấm áp';
+    const lanterns = [
+      { x: 0.18, y: 0.2, s: 1.0 },
+      { x: 0.34, y: 0.14, s: 0.78 },
+      { x: 0.82, y: 0.22, s: 0.95 }
+    ];
+    for (const l of lanterns) {
+      const lx = w * l.x;
+      const ly = h * l.y;
+      const lr = w * 0.042 * l.s;
+      const glow = ctx.createRadialGradient(lx, ly, lr * 0.3, lx, ly, lr * 3);
+      glow.addColorStop(0, 'rgba(251, 146, 60, 0.65)');
+      glow.addColorStop(1, 'rgba(251, 146, 60, 0)');
+      ctx.fillStyle = glow;
+      ctx.beginPath();
+      ctx.arc(lx, ly, lr * 3, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.fillStyle = '#dc2626';
+      ctx.beginPath();
+      ctx.ellipse(lx, ly, lr * 0.85, lr, 0, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.strokeStyle = '#fbbf24';
+      ctx.lineWidth = 2;
+      ctx.stroke();
+    }
+  } else if (/(cầu vồng|rainbow)/.test(low)) {
+    label = 'Cầu vồng tự nhiên trên bầu trời';
+    ctx.save();
+    ctx.globalCompositeOperation = 'screen';
+    const colors = ['#ef4444', '#f97316', '#facc15', '#22c55e', '#38bdf8', '#6366f1', '#a855f7'];
+    const cx = w * 0.5;
+    const cy = h * 0.72;
+    const baseR = w * 0.62;
+    colors.forEach((c, idx) => {
+      ctx.strokeStyle = c;
+      ctx.globalAlpha = 0.22;
+      ctx.lineWidth = w * 0.015;
+      ctx.beginPath();
+      ctx.arc(cx, cy, baseR - idx * (w * 0.014), Math.PI * 1.08, Math.PI * 1.92);
+      ctx.stroke();
+    });
+    ctx.restore();
+  } else if (/(bướm|butterfly)/.test(low)) {
+    label = 'Bướm vàng bay lãng mạn';
+    const bts = [{ x: 0.72, y: 0.34, s: 1.0 }, { x: 0.26, y: 0.42, s: 0.8 }];
+    for (const b of bts) {
+      const bx = w * b.x;
+      const by = h * b.y;
+      const r = w * 0.025 * b.s;
+      ctx.save();
+      ctx.translate(bx, by);
+      ctx.rotate(-0.25);
+      ctx.fillStyle = 'rgba(251, 191, 36, 0.88)';
+      ctx.beginPath();
+      ctx.ellipse(-r * 0.5, -r * 0.3, r * 0.65, r * 0.45, -0.4, 0, Math.PI * 2);
+      ctx.ellipse(r * 0.5, -r * 0.3, r * 0.65, r * 0.45, 0.4, 0, Math.PI * 2);
+      ctx.ellipse(-r * 0.35, r * 0.35, r * 0.42, r * 0.32, 0.4, 0, Math.PI * 2);
+      ctx.ellipse(r * 0.35, r * 0.35, r * 0.42, r * 0.32, -0.4, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.restore();
+    }
+  } else if (/(mây|cloud)/.test(low)) {
+    label = 'Mây trắng bồng bềnh';
+    for (let i = 0; i < 4; i++) {
+      const cx = w * (0.2 + i * 0.22);
+      const cy = h * (0.14 + (i % 2) * 0.08);
+      const rw = w * 0.22;
+      const cg = ctx.createRadialGradient(cx, cy, 4, cx, cy, rw);
+      cg.addColorStop(0, 'rgba(255,255,255,0.75)');
+      cg.addColorStop(1, 'rgba(255,255,255,0)');
+      ctx.fillStyle = cg;
+      ctx.beginPath();
+      ctx.ellipse(cx, cy, rw, rw * 0.32, 0, 0, Math.PI * 2);
+      ctx.fill();
+    }
+  } else {
+    // Mặc định: thêm tia nắng / bokeh lung linh
+    label = 'Tia nắng & bokeh lấp lánh';
+    ctx.save();
+    ctx.globalCompositeOperation = 'screen';
+    const sx = w * 0.8;
+    const sy = h * 0.16;
+    const g = ctx.createRadialGradient(sx, sy, 4, sx, sy, w * 0.55);
+    g.addColorStop(0, 'rgba(255, 250, 210, 0.85)');
+    g.addColorStop(0.35, 'rgba(245, 184, 46, 0.32)');
+    g.addColorStop(1, 'rgba(245, 184, 46, 0)');
+    ctx.fillStyle = g;
+    ctx.fillRect(0, 0, w, h);
+    ctx.restore();
+  }
+
+  return { dataUrl: out.toDataURL('image/jpeg', 0.94), label };
 }
 
 /**
@@ -331,7 +589,8 @@ export interface VoiceEditResult {
   engineUsed: 'AI Cục bộ' | 'Gemini AI' | 'Gemini Sửa Ảnh Trực Tiếp' | 'ChatGPT (GPT-4o)' | 'ChatGPT Sửa Ảnh Trực Tiếp';
   patch: Partial<EditAdjustments>;
   generatedImageUrl?: string;
-  triggerAction?: 'auto-enhance' | 'expand' | 'eraser-hint' | 'denoise' | 'id-blue-bg' | 'id-white-bg';
+  addObjectPrompt?: string;
+  triggerAction?: 'auto-enhance' | 'expand' | 'eraser-hint' | 'denoise' | 'id-blue-bg' | 'id-white-bg' | 'add-object';
   warning?: string;
 }
 
@@ -573,6 +832,20 @@ function runLocalVietnameseParser(
     patch.eyeBrighten = 34;
     patch.portraitGlow = 32;
     applied.push('Làm đẹp da & sáng mắt tự nhiên');
+  }
+  if (/(thêm |chèn |vẽ thêm|tạo thêm|add )/.test(low)) {
+    return {
+      summary: `Thêm vật thể AI: ${clean}`,
+      engineUsed: 'AI Cục bộ',
+      patch: {},
+      addObjectPrompt: clean,
+      triggerAction: 'add-object'
+    };
+  }
+  if (/(leica)/.test(low)) {
+    patch.profileId = /(đen trắng|mono)/.test(low) ? 'leica-monochrome-hc' : 'leica-classic';
+    patch.profileIntensity = 95;
+    applied.push('Màu máy ảnh Leica');
   }
   if (/(xóa|xoá|bỏ người|dây điện|rác|erase|remove)/.test(low)) {
     triggerAction = 'eraser-hint';

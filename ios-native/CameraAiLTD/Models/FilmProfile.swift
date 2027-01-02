@@ -2,12 +2,13 @@ import Foundation
 import simd
 
 enum CameraBrand: String, CaseIterable, Identifiable, Codable {
-    case natural = "Natural"
-    case fujifilm = "Fujifilm"
+    case natural = "Tự nhiên"
+    case fujifilm = "Fuji"
+    case leica = "Leica"
+    case street = "Street"
     case canon = "Canon"
     case sony = "Sony"
     case nikon = "Nikon"
-    case film = "Film Lab"
 
     var id: String { rawValue }
 }
@@ -148,6 +149,86 @@ struct FilmProfile: Identifiable, Hashable {
                     temperature: 0, tint: 0, highlights: 0.08, shadows: -0.18,
                     fade: 0.04, vignette: 0.24, grain: 0.2, sharpness: 0.18, monochrome: true,
                     shadowTint: [0, 0, 0.01], highlightTint: [0.02, 0.02, 0.01], channelGain: [1.14, 0.96, 0.85]),
+        FilmProfile(id: "fuji-nostalgic-neg", name: "Nostalgic Neg", shortName: "Nostalgic", brand: .fujifilm,
+                    subtitle: "Hổ phách hoài niệm GFX, shadow sâu ấm",
+                    exposure: 0.03, contrast: 0.16, saturation: -0.04, vibrance: 0.14,
+                    temperature: 0.22, tint: 0.04, highlights: -0.14, shadows: -0.08,
+                    fade: 0.07, vignette: 0.2, grain: 0.15, sharpness: 0.05, monochrome: false,
+                    shadowTint: [0.04, 0.01, -0.03], highlightTint: [0.11, 0.06, -0.03], channelGain: [1.06, 1.01, 0.91]),
+        FilmProfile(id: "fuji-reala-ace", name: "REALA ACE", shortName: "Reala Ace", brand: .fujifilm,
+                    subtitle: "Tái tạo màu thật cực mịn, tương phản cân bằng",
+                    exposure: 0.01, contrast: 0.12, saturation: 0.06, vibrance: 0.12,
+                    temperature: 0.04, tint: -0.01, highlights: -0.1, shadows: 0.06,
+                    fade: 0.02, vignette: 0.1, grain: 0.07, sharpness: 0.12, monochrome: false,
+                    shadowTint: [-0.01, 0.02, 0.03], highlightTint: [0.04, 0.03, 0.01], channelGain: [1.01, 1.02, 1.0]),
+        FilmProfile(id: "fuji-bleach-bypass", name: "ETERNA Bleach", shortName: "Bleach", brand: .fujifilm,
+                    subtitle: "Điện ảnh tương phản gắt, màu trầm lạnh",
+                    exposure: -0.04, contrast: 0.36, saturation: -0.45, vibrance: -0.05,
+                    temperature: -0.06, tint: -0.04, highlights: 0.12, shadows: -0.22,
+                    fade: 0.04, vignette: 0.28, grain: 0.18, sharpness: 0.16, monochrome: false,
+                    shadowTint: [-0.02, 0.02, 0.06], highlightTint: [0.05, 0.04, 0.01], channelGain: [0.98, 1.0, 1.03]),
+        // LEICA
+        FilmProfile(id: "leica-classic", name: "Leica Classic", shortName: "L.Classic", brand: .leica,
+                    subtitle: "Tương phản vi mô Leica M, bóng sâu trầm sang",
+                    exposure: -0.02, contrast: 0.24, saturation: -0.1, vibrance: 0.1,
+                    temperature: 0.08, tint: 0.02, highlights: -0.12, shadows: -0.16,
+                    fade: 0.04, vignette: 0.26, grain: 0.1, sharpness: 0.2, monochrome: false,
+                    shadowTint: [-0.01, 0.01, 0.04], highlightTint: [0.07, 0.04, 0], channelGain: [1.04, 1.0, 0.96]),
+        FilmProfile(id: "leica-contemporary", name: "Leica Contemp", shortName: "L.Contemp", brand: .leica,
+                    subtitle: "Hiện đại trong trẻo, shadow mở tinh tế Leica Q3",
+                    exposure: 0.03, contrast: 0.12, saturation: 0.04, vibrance: 0.14,
+                    temperature: 0.04, tint: -0.02, highlights: -0.16, shadows: 0.12,
+                    fade: 0.03, vignette: 0.14, grain: 0.06, sharpness: 0.14, monochrome: false,
+                    shadowTint: [-0.02, 0.02, 0.05], highlightTint: [0.05, 0.04, 0.02], channelGain: [1.01, 1.02, 1.0]),
+        FilmProfile(id: "leica-eternal", name: "Leica Eternal", shortName: "L.Eternal", brand: .leica,
+                    subtitle: "Màu cổ điển đậm điện ảnh, sắc đỏ & vàng nổi khối",
+                    exposure: 0, contrast: 0.28, saturation: 0.12, vibrance: 0.16,
+                    temperature: 0.12, tint: 0.03, highlights: -0.08, shadows: -0.18,
+                    fade: 0.05, vignette: 0.28, grain: 0.12, sharpness: 0.18, monochrome: false,
+                    shadowTint: [0.01, 0.02, 0.05], highlightTint: [0.08, 0.05, -0.01], channelGain: [1.06, 1.01, 0.94]),
+        FilmProfile(id: "leica-monochrome-hc", name: "Leica Mono HC", shortName: "L.Mono HC", brand: .leica,
+                    subtitle: "Đen trắng Leica Monochrom tương phản cực sắc",
+                    exposure: 0.02, contrast: 0.42, saturation: -1, vibrance: 0,
+                    temperature: 0, tint: 0, highlights: 0.14, shadows: -0.24,
+                    fade: 0.02, vignette: 0.3, grain: 0.16, sharpness: 0.26, monochrome: true,
+                    shadowTint: [0, 0, 0], highlightTint: [0.02, 0.02, 0.02], channelGain: [1.18, 0.96, 0.82]),
+        FilmProfile(id: "leica-vivid", name: "Leica Vivid", shortName: "L.Vivid", brand: .leica,
+                    subtitle: "Sắc màu sâu rực giàu chiều sâu ống kính Summilux",
+                    exposure: 0.02, contrast: 0.22, saturation: 0.26, vibrance: 0.22,
+                    temperature: 0.05, tint: 0.02, highlights: -0.06, shadows: -0.08,
+                    fade: 0, vignette: 0.2, grain: 0.05, sharpness: 0.22, monochrome: false,
+                    shadowTint: [0, 0.01, 0.04], highlightTint: [0.05, 0.03, 0], channelGain: [1.05, 1.03, 1.0]),
+        // STREETLIFE & FILM LAB
+        FilmProfile(id: "ricoh-gr-positive", name: "Ricoh GR Positive", shortName: "GR Positive", brand: .street,
+                    subtitle: "Đường phố sắc nét, khối sâu",
+                    exposure: -0.03, contrast: 0.32, saturation: 0.14, vibrance: 0.16,
+                    temperature: 0.06, tint: -0.04, highlights: -0.06, shadows: -0.22,
+                    fade: 0.03, vignette: 0.3, grain: 0.16, sharpness: 0.24, monochrome: false,
+                    shadowTint: [-0.02, 0.03, 0.05], highlightTint: [0.06, 0.03, -0.01], channelGain: [1.04, 1.01, 0.96]),
+        FilmProfile(id: "street-neon-night", name: "Street Neon Đêm", shortName: "Neon Đêm", brand: .street,
+                    subtitle: "Đèn phố Cyberpunk xanh teal & đỏ magenta",
+                    exposure: -0.04, contrast: 0.3, saturation: 0.24, vibrance: 0.26,
+                    temperature: -0.18, tint: 0.14, highlights: 0.08, shadows: -0.16,
+                    fade: 0.03, vignette: 0.32, grain: 0.18, sharpness: 0.16, monochrome: false,
+                    shadowTint: [-0.06, 0.05, 0.14], highlightTint: [0.1, -0.02, 0.08], channelGain: [1.02, 0.99, 1.08]),
+        FilmProfile(id: "street-cinestill-800t", name: "CineStill 800T", shortName: "800T", brand: .street,
+                    subtitle: "Phim đêm Tungsten ánh đèn halation đỏ ấm",
+                    exposure: 0, contrast: 0.22, saturation: 0.12, vibrance: 0.18,
+                    temperature: -0.16, tint: 0.04, highlights: 0.1, shadows: -0.1,
+                    fade: 0.06, vignette: 0.26, grain: 0.2, sharpness: 0.08, monochrome: false,
+                    shadowTint: [-0.05, 0.04, 0.1], highlightTint: [0.12, 0.03, 0.01], channelGain: [1.05, 0.99, 1.06]),
+        FilmProfile(id: "street-golden-alley", name: "Nắng Chiều Phố Cổ", shortName: "Phố Cổ", brand: .street,
+                    subtitle: "Nắng vàng hổ phách đổ bóng dài trên tường cổ",
+                    exposure: 0.04, contrast: 0.2, saturation: 0.12, vibrance: 0.18,
+                    temperature: 0.28, tint: 0.04, highlights: -0.12, shadows: -0.1,
+                    fade: 0.08, vignette: 0.24, grain: 0.14, sharpness: 0.1, monochrome: false,
+                    shadowTint: [0.03, 0.02, -0.02], highlightTint: [0.14, 0.08, -0.04], channelGain: [1.08, 1.02, 0.9]),
+        FilmProfile(id: "kodak-portra-400", name: "Kodak Portra 400", shortName: "Portra 400", brand: .street,
+                    subtitle: "Huyền thoại chân dung film vàng kem",
+                    exposure: 0.06, contrast: 0.02, saturation: 0.02, vibrance: 0.12,
+                    temperature: 0.2, tint: 0.04, highlights: -0.16, shadows: 0.14,
+                    fade: 0.08, vignette: 0.14, grain: 0.16, sharpness: -0.06, monochrome: false,
+                    shadowTint: [0.01, 0.04, 0.02], highlightTint: [0.1, 0.07, 0], channelGain: [1.05, 1.02, 0.92]),
         // CANON
         FilmProfile(id: "canon-portrait", name: "Canon Portrait", shortName: "C.Portrait", brand: .canon,
                     subtitle: "Tông da hồng hào đặc trưng Canon EOS",
@@ -204,19 +285,6 @@ struct FilmProfile: Identifiable, Hashable {
                     exposure: 0.08, contrast: -0.14, saturation: -0.1, vibrance: 0.08,
                     temperature: 0.16, tint: 0.14, highlights: -0.12, shadows: 0.2,
                     fade: 0.12, vignette: 0.12, grain: 0.08, sharpness: -0.14, monochrome: false,
-                    shadowTint: [0.06, 0.02, 0.06], highlightTint: [0.09, 0.05, 0.04], channelGain: [1.05, 0.99, 1.0]),
-        // FILM LAB
-        FilmProfile(id: "kodak-portra-400", name: "Kodak Portra 400", shortName: "Portra 400", brand: .film,
-                    subtitle: "Huyền thoại chân dung film vàng kem",
-                    exposure: 0.06, contrast: 0.02, saturation: 0.02, vibrance: 0.12,
-                    temperature: 0.2, tint: 0.04, highlights: -0.16, shadows: 0.14,
-                    fade: 0.08, vignette: 0.14, grain: 0.16, sharpness: -0.06, monochrome: false,
-                    shadowTint: [0.01, 0.04, 0.02], highlightTint: [0.1, 0.07, 0], channelGain: [1.05, 1.02, 0.92]),
-        FilmProfile(id: "ricoh-gr-positive", name: "Ricoh GR Positive", shortName: "GR Positive", brand: .film,
-                    subtitle: "Đường phố sắc nét, khối sâu",
-                    exposure: -0.03, contrast: 0.32, saturation: 0.14, vibrance: 0.16,
-                    temperature: 0.06, tint: -0.04, highlights: -0.06, shadows: -0.22,
-                    fade: 0.03, vignette: 0.3, grain: 0.16, sharpness: 0.24, monochrome: false,
-                    shadowTint: [-0.02, 0.03, 0.05], highlightTint: [0.06, 0.03, -0.01], channelGain: [1.04, 1.01, 0.96])
+                    shadowTint: [0.06, 0.02, 0.06], highlightTint: [0.09, 0.05, 0.04], channelGain: [1.05, 0.99, 1.0])
     ]
 }

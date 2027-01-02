@@ -23,7 +23,13 @@ const DEFAULT_SETTINGS: AppSettings = {
     showProfileBadge: true,
     showExif: true,
     style: 'minimal-hud',
-    customDeviceName: 'iPhone 11 Pro Max',
+    customDeviceName: 'iPhone 20 Pro Max',
+    showLogo: false,
+    logoDataUrl: '',
+    showProjectName: false,
+    projectName: '',
+    showNote: false,
+    customNote: '',
     useCustomStamp: false,
     customLocationName: '',
     customLatitude: '',
@@ -36,7 +42,7 @@ const DEFAULT_SETTINGS: AppSettings = {
   enableDirectImageGen: false
 };
 
-const STORAGE_SETTINGS_KEY = 'cameraai_ltd_settings_v2';
+const STORAGE_SETTINGS_KEY = 'cameraai_ltd_settings_v3';
 
 export default function App() {
   const geo = useGeolocation();

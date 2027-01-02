@@ -176,5 +176,28 @@ final class CameraAiLTDTests: XCTestCase {
         XCTAssertEqual(coord2.aiProvider, .gemini)
         XCTAssertEqual(coord2.geminiApiKey, "AIzaTestKey12345")
         XCTAssertEqual(coord2.watermark.style, .leicaBar)
+        XCTAssertEqual(WatermarkConfig().customDeviceName, "iPhone 20 Pro Max")
+    }
+
+    func testV130AIExpandAddObjectAndLiveEffects() {
+        let engine = AIStudioEngine.shared
+        let src = makeTestImage(width: 240, height: 320)
+
+        let expanded = engine.expandImageSimilarity(image: src, expandRatio: 0.15)
+        XCTAssertGreaterThan(Int(expanded.size.width), 240)
+        XCTAssertGreaterThan(Int(expanded.size.height), 320)
+
+        let (withSnow, msg) = engine.addObjectToImage(image: src, command: "thêm tuyết rơi mùa đông")
+        XCTAssertEqual(Int(withSnow.size.width), 240)
+        XCTAssertTrue(msg.contains("Tuyết"))
+
+        let withEffects = engine.applyLiveCameraEffects(
+            image: src,
+            season: .winter,
+            bokehStyle: .rainbow,
+            aperture: 1.4
+        )
+        XCTAssertEqual(Int(withEffects.size.width), 240)
+        XCTAssertEqual(Int(withEffects.size.height), 320)
     }
 }

@@ -5,11 +5,68 @@ import CoreLocation
 enum CameraMode: String, CaseIterable, Identifiable {
     case video = "Quay phim"
     case photo = "Chụp ảnh"
-    case proRaw = "Ảnh RAW"
-    case longExp = "Phơi sáng"
+    case portrait = "Xóa phông"
+    case seasons = "4 Mùa AI"
     case aiStudio = "Studio AI"
 
     var id: String { rawValue }
+}
+
+enum CaptureFormatOption: String, CaseIterable, Identifiable {
+    case heif = "HEIF 12MP"
+    case proRaw = "ProRAW 48MP"
+    case longExp = "Phơi sáng dài AI"
+
+    var id: String { rawValue }
+}
+
+enum SeasonEffectOption: String, CaseIterable, Identifiable {
+    case none = "Tắt"
+    case spring = "🌸 Xuân"
+    case summer = "☀️ Hè"
+    case autumn = "🍁 Thu"
+    case winter = "❄️ Đông"
+
+    var id: String { rawValue }
+
+    var subtitle: String {
+        switch self {
+        case .none: return "Màu thực tế"
+        case .spring: return "Hoa anh đào & đào xuân rơi"
+        case .summer: return "Nắng vàng rực & hoa phượng"
+        case .autumn: return "Lá phong đỏ cam & nắng ấm"
+        case .winter: return "Tuyết rơi 3 lớp kiểu Vivo AI"
+        }
+    }
+}
+
+enum BokehStyleOption: String, CaseIterable, Identifiable {
+    case classic = "Cổ điển"
+    case rainbow = "Bokeh đa sắc"
+    case starburst = "Tia sao 6 cánh"
+    case anamorphic = "Tia điện ảnh"
+
+    var id: String { rawValue }
+}
+
+enum PoseGuideCategory: String, CaseIterable, Identifiable {
+    case standing = "Dáng đứng"
+    case sitting = "Dáng ngồi"
+    case flowers = "Chụp với hoa"
+    case stairs = "Cầu thang"
+    case group = "Nhóm tập thể"
+
+    var id: String { rawValue }
+
+    var tip: String {
+        switch self {
+        case .standing: return "Đứng chéo góc 45°, chân trước duỗi nhẹ, giữ đường mắt ở 1/3 trên."
+        case .sitting: return "Ngồi mép ghế thẳng lưng, chân bắt chéo hướng chéo về ống kính."
+        case .flowers: return "Đưa hoa sát má hoặc ngang ngực, mặt nghiêng nhẹ đón sáng."
+        case .stairs: return "Chân đặt lệch 1–2 bậc tạo độ dốc, tay chạm lan can, chụp góc thấp."
+        case .group: return "Xếp hình tam giác cao–thấp xen kẽ, hai bên hơi xoay nhẹ vào giữa."
+        }
+    }
 }
 
 enum AspectRatioOption: String, CaseIterable, Identifiable, Codable {
@@ -67,7 +124,7 @@ struct AIRetouchPromptPreset: Identifiable {
 struct WatermarkConfig: Codable, Equatable {
     var enabled: Bool = true
     var showDeviceName: Bool = true
-    var customDeviceName: String = UIDevice.current.name
+    var customDeviceName: String = "iPhone 20 Pro Max"
     var showCoordinates: Bool = true
     var showLocationName: Bool = true
     var showDateTime: Bool = true
@@ -78,6 +135,33 @@ struct WatermarkConfig: Codable, Equatable {
     var customLatitude: String = ""
     var customLongitude: String = ""
     var customDate: Date = Date()
+    var showProjectName: Bool = false
+    var projectName: String = ""
+    var showNote: Bool = false
+    var customNote: String = ""
+
+    init() {}
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        enabled = try c.decodeIfPresent(Bool.self, forKey: .enabled) ?? true
+        showDeviceName = try c.decodeIfPresent(Bool.self, forKey: .showDeviceName) ?? true
+        customDeviceName = try c.decodeIfPresent(String.self, forKey: .customDeviceName) ?? "iPhone 20 Pro Max"
+        showCoordinates = try c.decodeIfPresent(Bool.self, forKey: .showCoordinates) ?? true
+        showLocationName = try c.decodeIfPresent(Bool.self, forKey: .showLocationName) ?? true
+        showDateTime = try c.decodeIfPresent(Bool.self, forKey: .showDateTime) ?? true
+        showProfileBadge = try c.decodeIfPresent(Bool.self, forKey: .showProfileBadge) ?? true
+        style = try c.decodeIfPresent(WatermarkStyle.self, forKey: .style) ?? .minimalHUD
+        useCustomStamp = try c.decodeIfPresent(Bool.self, forKey: .useCustomStamp) ?? false
+        customLocationName = try c.decodeIfPresent(String.self, forKey: .customLocationName) ?? ""
+        customLatitude = try c.decodeIfPresent(String.self, forKey: .customLatitude) ?? ""
+        customLongitude = try c.decodeIfPresent(String.self, forKey: .customLongitude) ?? ""
+        customDate = try c.decodeIfPresent(Date.self, forKey: .customDate) ?? Date()
+        showProjectName = try c.decodeIfPresent(Bool.self, forKey: .showProjectName) ?? false
+        projectName = try c.decodeIfPresent(String.self, forKey: .projectName) ?? ""
+        showNote = try c.decodeIfPresent(Bool.self, forKey: .showNote) ?? false
+        customNote = try c.decodeIfPresent(String.self, forKey: .customNote) ?? ""
+    }
 }
 
 struct CapturedPhotoItem: Identifiable {

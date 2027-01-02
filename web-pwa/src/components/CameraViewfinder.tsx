@@ -18,27 +18,37 @@ import {
   Video,
   Check,
   Mic,
+  MicOff,
   Grid3X3,
   Crosshair,
   X,
-  Pencil
+  Pencil,
+  Image as ImageIcon,
+  Send,
+  Upload,
+  Eye
 } from 'lucide-react';
 import {
   AppSettings,
   AspectRatio,
+  BackgroundPresetId,
+  BokehStyle,
   CameraBrand,
   CameraMode,
   CaptureFormat,
   CapturedItem,
   FilmProfile,
   GeoStampData,
-  ManualSettings
+  ManualSettings,
+  PoseCategoryId,
+  SeasonEffect
 } from '../types';
 import { CAMERA_BRANDS, FILM_PROFILES, getProfileById } from '../data/filmProfiles';
 import { WebGLColorRenderer, computeHistogram } from '../engine/colorGrading';
 import { drawLiveDemoScene } from '../engine/demoScene';
 import {
   applyPhotoWatermark,
+  drawBrandingWatermark,
   formatCoordCompact,
   formatDateTimeVN,
   resolveEffectiveGeoStamp,
@@ -46,11 +56,21 @@ import {
 } from '../engine/watermark';
 import { analyzeComposition, CompositionAnalysis } from '../engine/compositionAI';
 import { AITrackerEngine, TrackingState } from '../engine/aiTracker';
+import {
+  BACKGROUND_OPTIONS,
+  SEASON_OPTIONS,
+  applyFourSeasonsEffect,
+  applyLiveBackgroundOverlay,
+  applyPortraitBokehEffect,
+  parseBackgroundCommand,
+  parseSeasonCommand
+} from '../engine/liveEffects';
 import { detectDeviceCapabilities } from '../engine/deviceProfile';
 import { Haptics } from '../engine/haptics';
 import { useCamera } from '../hooks/useCamera';
 import { LiveHistogram } from './LiveHistogram';
 import { RulerDial } from './RulerDial';
+import { POSE_CATEGORIES, POSE_TEMPLATES, PoseGuideOverlay, PoseTemplate } from './PoseGuideOverlay';
 
 interface CameraViewfinderProps {
   settings: AppSettings;
@@ -64,15 +84,24 @@ interface CameraViewfinderProps {
   onToggleHistogram: () => void;
 }
 
+/** Đã chuyển Ảnh RAW & Phơi sáng vào bảng Định dạng để dành chỗ cho Xóa phông & 4 Mùa AI */
 const MODES: { id: CameraMode; label: string }[] = [
   { id: 'VIDEO', label: 'Quay phim' },
   { id: 'PHOTO', label: 'Chụp ảnh' },
-  { id: 'PRO RAW', label: 'Ảnh RAW' },
-  { id: 'LONG EXP', label: 'Phơi sáng' },
+  { id: 'PORTRAIT', label: 'Xóa phông' },
+  { id: 'SEASONS', label: '4 Mùa AI' },
   { id: 'AI STUDIO', label: 'Studio AI' }
 ];
+
 const SHUTTER_SPEEDS = ['1/4000', '1/2000', '1/1000', '1/500', '1/250', '1/125', '1/60', '1/30', '1/15', '1/4', '1s', '2s'];
 const ISO_VALUES = [50, 100, 200, 400, 800, 1600, 3200];
+
+const BOKEH_STYLES: { id: BokehStyle; label: string }[] = [
+  { id: 'classic', label: 'Kem mịn' },
+  { id: 'rainbow', label: 'Bokeh đa sắc' },
+  { id: 'starburst', label: 'Tia sao' },
+  { id: 'anamorphic', label: 'Tia điện ảnh' }
+];
 
 export const CameraViewfinder: React.FC<CameraViewfinderProps> = ({
   settings,
@@ -91,26 +120,42 @@ export const CameraViewfinder: React.FC<CameraViewfinderProps> = ({
     [settings.deviceTierOverride]
   );
 
-  // Mode, format, aspect ratio
+  // Chế độ, định dạng (tích hợp RAW & Phơi sáng dài), tỷ lệ
   const [mode, setMode] = useState<CameraMode>('PHOTO');
-  const [format, setFormat] = useState<CaptureFormat>(
-    device.supportsProRAW48MP ? 'HEIF 12MP' : 'HEIF 12MP'
-  );
+  const [format, setFormat] = useState<CaptureFormat>('HEIF 12MP');
   const [aspectRatio, setAspectRatio] = useState<AspectRatio>('3:4');
   const [showFormatSheet, setShowFormatSheet] = useState(false);
   const [showStampSheet, setShowStampSheet] = useState(false);
 
-  // Live brand & film color simulation state
+  // Giả lập màu theo hãng máy ảnh (Fuji / Leica / Street / Canon / Sony / Nikon)
   const [selectedBrand, setSelectedBrand] = useState<CameraBrand>('Fujifilm');
   const [profileId, setProfileId] = useState<string>('fuji-classic-chrome');
   const [showBrandDrawer, setShowBrandDrawer] = useState<boolean>(true);
   const [profileToast, setProfileToast] = useState<string | null>(null);
 
-  // Zoom / focal length
+  // Xóa phông Bokeh & Tia sáng ống kính
+  const [apertureF, setApertureF] = useState<number>(1.4);
+  const [bokehStyle, setBokehStyle] = useState<BokehStyle>('rainbow');
+
+  // Biến đổi 4 Mùa AI kiểu máy ảnh Vivo
+  const [seasonEffect, setSeasonEffect] = useState<SeasonEffect>('none');
+
+  // Thay đổi Background trực tiếp bằng dòng lệnh / giọng nói
+  const [liveBackground, setLiveBackground] = useState<BackgroundPresetId>('none');
+  const [showBgSheet, setShowBgSheet] = useState(false);
+  const [bgCommandInput, setBgCommandInput] = useState('');
+  const [isBgListening, setIsBgListening] = useState(false);
+
+  // Hướng dẫn tạo dáng (Dáng đứng, Dáng ngồi, Hoa, Cầu thang, Nhóm tập thể)
+  const [showPoseSheet, setShowPoseSheet] = useState(false);
+  const [activePoseCat, setActivePoseCat] = useState<PoseCategoryId>('standing');
+  const [activePose, setActivePose] = useState<PoseTemplate | null>(null);
+
+  // Tiêu cự / zoom
   const [zoom, setZoom] = useState<number>(1.0);
   const [showZoomWheel, setShowZoomWheel] = useState<boolean>(false);
 
-  // Manual Pro controls
+  // Chỉnh tay chuyên nghiệp
   const [manual, setManual] = useState<ManualSettings>({
     enabled: false,
     ev: 0,
@@ -124,7 +169,7 @@ export const CameraViewfinder: React.FC<CameraViewfinderProps> = ({
   const [activeManualParam, setActiveManualParam] = useState<'SHUTTER' | 'ISO' | 'WB' | 'EV'>('SHUTTER');
   const [isDraggingControl, setIsDraggingControl] = useState(false);
 
-  // Viewfinder direct gesture state (focus reticle + EV)
+  // Khóa nét & Tracking bám mắt AI
   const [focusPoint, setFocusPoint] = useState<{ x: number; y: number } | null>(null);
   const [shutterFlash, setShutterFlash] = useState(false);
   const [isRecording, setIsRecording] = useState(false);
@@ -132,20 +177,23 @@ export const CameraViewfinder: React.FC<CameraViewfinderProps> = ({
   const [recordSeconds, setRecordSeconds] = useState(0);
   const [longExpProgress, setLongExpProgress] = useState<number | null>(null);
 
-  // Live histogram, AI composition & AI Tracking state
   const [trackingEnabled, setTrackingEnabled] = useState(false);
   const [trackingState, setTrackingState] = useState<TrackingState>({
     enabled: false,
     status: 'idle',
     x: 0.5,
     y: 0.5,
+    eyeX: 0.5,
+    eyeY: 0.44,
+    eyeLocked: false,
     w: 0.24,
     h: 0.28,
     confidence: 0,
-    label: 'Chủ thể AI',
+    label: 'Bám mắt AI',
     edgeHint: null
   });
   const trackerRef = useRef<AITrackerEngine | null>(null);
+
   const [histogram, setHistogram] = useState({
     r: new Array(32).fill(0),
     g: new Array(32).fill(0),
@@ -154,7 +202,7 @@ export const CameraViewfinder: React.FC<CameraViewfinderProps> = ({
   });
   const [composition, setComposition] = useState<CompositionAnalysis>({
     scene: 'normal',
-    sceneLabel: 'AI Scene',
+    sceneLabel: 'Nhận diện AI',
     suggestion: 'Bố cục tỷ lệ vàng • Chuẩn',
     tiltDeg: 0,
     isLevel: true,
@@ -165,6 +213,7 @@ export const CameraViewfinder: React.FC<CameraViewfinderProps> = ({
 
   const displayCanvasRef = useRef<HTMLCanvasElement>(null);
   const sourceCanvasRef = useRef<HTMLCanvasElement | null>(null);
+  const glCanvasRef = useRef<HTMLCanvasElement | null>(null);
   const rendererRef = useRef<WebGLColorRenderer | null>(null);
   const tiltRef = useRef<number>(0);
   const mediaRecorderRef = useRef<MediaRecorder | null>(null);
@@ -179,18 +228,18 @@ export const CameraViewfinder: React.FC<CameraViewfinderProps> = ({
     [selectedBrand]
   );
 
-  // Keep format synchronized with mode
+  // Tự động kích hoạt hiệu ứng hợp lý khi chuyển chế độ
   useEffect(() => {
     if (mode === 'VIDEO') {
       setFormat(device.supportsAppleLog ? 'Apple Log 4K60' : '4K 60fps');
-    } else if (mode === 'PRO RAW') {
-      setFormat(device.supportsProRAW48MP ? 'ProRAW 48MP' : 'RAW 12MP');
-    } else if (mode === 'PHOTO' || mode === 'LONG EXP') {
+    } else if (mode === 'SEASONS' && seasonEffect === 'none') {
+      setSeasonEffect('winter'); // Mặc định mùa đông tuyết rơi kiểu Vivo khi chạm 4 Mùa AI
+    } else if (mode === 'PHOTO' && (format === 'Apple Log 4K60' || format === '4K 60fps')) {
       setFormat('HEIF 12MP');
     }
-  }, [mode, device.supportsAppleLog, device.supportsProRAW48MP]);
+  }, [mode, device.supportsAppleLog, seasonEffect, format]);
 
-  // Listen for iPhone gyroscope / orientation tilt for Electronic Level
+  // Thước thủy điện tử
   useEffect(() => {
     const onOrient = (e: DeviceOrientationEvent) => {
       if (typeof e.gamma === 'number') {
@@ -201,7 +250,6 @@ export const CameraViewfinder: React.FC<CameraViewfinderProps> = ({
     return () => window.removeEventListener('deviceorientation', onOrient);
   }, []);
 
-  // Recording timer
   useEffect(() => {
     if (!isRecording) {
       setRecordSeconds(0);
@@ -215,7 +263,7 @@ export const CameraViewfinder: React.FC<CameraViewfinderProps> = ({
     setProfileToast(msg);
     window.setTimeout(() => {
       setProfileToast((curr) => (curr === msg ? null : curr));
-    }, 1500);
+    }, 1800);
   }, []);
 
   const selectProfile = useCallback(
@@ -228,16 +276,26 @@ export const CameraViewfinder: React.FC<CameraViewfinderProps> = ({
     [settings.hapticsEnabled, showToast]
   );
 
-  // Lưu toàn bộ tham số render vào Ref để vòng lặp WebGL chỉ khởi tạo 1 LẦN DUY NHẤT (chống văng WebKit trên iPhone 11 Pro Max)
+  // Ref đồng bộ trạng thái cho vòng lặp 60fps (chỉ khởi tạo WebGL 1 lần duy nhất -> ổn định tuyệt đối trên iPhone)
   const renderStateRef = useRef({
     isLiveCamera: camera.isLiveCamera,
     facingMode: camera.facingMode,
     activeProfile,
     manual,
     zoom,
+    mode,
+    apertureF,
+    bokehStyle,
+    seasonEffect,
+    liveBackground,
+    watermark: settings.watermark,
     showHistogram: settings.showHistogram,
     aiCompositionEnabled: settings.aiCompositionEnabled,
-    trackingEnabled
+    trackingEnabled,
+    trackedEyeX: trackingState.eyeX,
+    trackedEyeY: trackingState.eyeY,
+    focusX: focusPoint ? focusPoint.x / 100 : 0.42,
+    focusY: focusPoint ? focusPoint.y / 100 : 0.56
   });
   renderStateRef.current = {
     isLiveCamera: camera.isLiveCamera,
@@ -245,24 +303,40 @@ export const CameraViewfinder: React.FC<CameraViewfinderProps> = ({
     activeProfile,
     manual,
     zoom,
+    mode,
+    apertureF,
+    bokehStyle,
+    seasonEffect,
+    liveBackground,
+    watermark: settings.watermark,
     showHistogram: settings.showHistogram,
     aiCompositionEnabled: settings.aiCompositionEnabled,
-    trackingEnabled
+    trackingEnabled,
+    trackedEyeX: trackingState.eyeX,
+    trackedEyeY: trackingState.eyeY,
+    focusX: focusPoint ? focusPoint.x / 100 : 0.42,
+    focusY: focusPoint ? focusPoint.y / 100 : 0.56
   };
 
-  // Vòng lặp WebGL2 ổn định cao cho iOS (tạo 1 lần duy nhất, bộ đệm 540x720 tiết kiệm 44% VRAM cho iPhone 11 Pro Max)
+  // Vòng lặp kết xuất 60fps: WebGL2 giả lập màu -> Đổi nền AI -> Xóa phông Bokeh -> 4 Mùa AI -> Logo/Dự án Watermark
   useEffect(() => {
-    const canvas = displayCanvasRef.current;
-    if (!canvas) return;
-    canvas.width = 540;
-    canvas.height = 720;
+    const displayCanvas = displayCanvasRef.current;
+    if (!displayCanvas) return;
+    displayCanvas.width = 540;
+    displayCanvas.height = 720;
+    const dctx = displayCanvas.getContext('2d');
 
     const srcCanvas = document.createElement('canvas');
     srcCanvas.width = 540;
     srcCanvas.height = 720;
     sourceCanvasRef.current = srcCanvas;
 
-    const renderer = new WebGLColorRenderer(canvas);
+    const glCanvas = document.createElement('canvas');
+    glCanvas.width = 540;
+    glCanvas.height = 720;
+    glCanvasRef.current = glCanvas;
+
+    const renderer = new WebGLColorRenderer(glCanvas);
     rendererRef.current = renderer;
 
     const tracker = new AITrackerEngine();
@@ -275,6 +349,7 @@ export const CameraViewfinder: React.FC<CameraViewfinderProps> = ({
 
     const renderFrame = (now: number) => {
       const st = renderStateRef.current;
+      const tSec = (now - startMs) * 0.001;
       const sctx = srcCanvas.getContext('2d');
       const video = camera.videoRef.current;
 
@@ -286,11 +361,8 @@ export const CameraViewfinder: React.FC<CameraViewfinderProps> = ({
           const srcAspect = vw / vh;
           let cropW = vw;
           let cropH = vh;
-          if (srcAspect > targetAspect) {
-            cropW = vh * targetAspect;
-          } else {
-            cropH = vw / targetAspect;
-          }
+          if (srcAspect > targetAspect) cropW = vh * targetAspect;
+          else cropH = vw / targetAspect;
           const effZoom = Math.max(1.0, st.zoom);
           const zw = cropW / effZoom;
           const zh = cropH / effZoom;
@@ -299,22 +371,20 @@ export const CameraViewfinder: React.FC<CameraViewfinderProps> = ({
           try {
             sctx.drawImage(video, sx, sy, zw, zh, 0, 0, srcCanvas.width, srcCanvas.height);
           } catch {
-            // Bỏ qua frame video chưa sẵn sàng trên iOS
+            // Bỏ qua frame video chưa sẵn sàng
           }
         } else {
-          drawLiveDemoScene(srcCanvas, (now - startMs) * 0.001, st.zoom);
+          drawLiveDemoScene(srcCanvas, tSec, st.zoom);
         }
       }
 
       const effectiveParams = st.manual.naturalLook
-        ? {
-            ...st.activeProfile.params,
-            sharpness: Math.min(st.activeProfile.params.sharpness, -0.05)
-          }
+        ? { ...st.activeProfile.params, sharpness: Math.min(st.activeProfile.params.sharpness, -0.05) }
         : st.activeProfile.params;
 
       const isoEv = st.manual.enabled ? Math.log2(st.manual.iso / 100) * 0.16 : 0;
 
+      // 1. WebGL2 giả lập màu Fujifilm / Leica / Street / Canon / Sony / Nikon
       renderer.render(srcCanvas, {
         params: effectiveParams,
         intensity: 1.0,
@@ -324,23 +394,56 @@ export const CameraViewfinder: React.FC<CameraViewfinderProps> = ({
         mirrorX: st.isLiveCamera && st.facingMode === 'user'
       });
 
-      // Cập nhật Tracking AI ~16 lần/giây (nhẹ RAM, bám nét cực mượt)
+      // 2. Hợp nhất lên khung ngắm hiển thị (và luồng quay video)
+      if (dctx) {
+        dctx.drawImage(glCanvas, 0, 0);
+
+        const activeFocusX = st.trackingEnabled ? st.trackedEyeX : st.focusX;
+        const activeFocusY = st.trackingEnabled ? st.trackedEyeY : st.focusY;
+
+        // 2a. Đổi nền trực tiếp trên màn hình chụp
+        if (st.liveBackground !== 'none') {
+          applyLiveBackgroundOverlay(dctx, glCanvas, st.liveBackground, activeFocusX, activeFocusY, tSec);
+        }
+
+        // 2b. Chụp xóa phông, Bokeh đa sắc & Tia sáng ống kính
+        if (st.mode === 'PORTRAIT') {
+          applyPortraitBokehEffect(
+            dctx,
+            displayCanvas,
+            st.apertureF,
+            st.bokehStyle,
+            activeFocusX,
+            activeFocusY,
+            tSec
+          );
+        }
+
+        // 2c. Biến đổi 4 Mùa AI (hoa riêng theo mùa & tuyết rơi kiểu Vivo)
+        if (st.seasonEffect !== 'none') {
+          applyFourSeasonsEffect(dctx, displayCanvas.width, displayCanvas.height, st.seasonEffect, tSec);
+        }
+
+        // 2d. Chèn Logo, Tên dự án & Ghi chú trực tiếp lên màn hình và video quay
+        drawBrandingWatermark(dctx, displayCanvas.width, displayCanvas.height, st.watermark);
+      }
+
+      // 3. Tracking AI bám mắt chủ thể liên tục (~16Hz)
       if (st.trackingEnabled && now - lastTrack > 65) {
         lastTrack = now;
-        const tracked = tracker.update(canvas);
+        const tracked = tracker.update(glCanvas);
         setTrackingState(tracked);
       }
 
-      // Cập nhật biểu đồ sáng & AI bố cục mỗi 450ms (tái sử dụng 1 canvas nhỏ, không rò rỉ bộ nhớ iOS)
+      // 4. Biểu đồ sáng & AI Bố cục (mỗi 450ms, 0 cấp phát canvas mới)
       if (now - lastAnalysis > 450) {
         lastAnalysis = now;
         if (st.showHistogram) {
-          setHistogram(computeHistogram(canvas, 32));
+          setHistogram(computeHistogram(displayCanvas, 32));
         }
         if (st.aiCompositionEnabled) {
-          const subtleSimulatedTilt =
-            tiltRef.current !== 0 ? tiltRef.current : Math.sin(now * 0.0005) * 1.1;
-          setComposition(analyzeComposition(canvas, subtleSimulatedTilt));
+          const tilt = tiltRef.current !== 0 ? tiltRef.current : Math.sin(now * 0.0005) * 1.1;
+          setComposition(analyzeComposition(displayCanvas, tilt));
         }
       }
 
@@ -354,13 +457,11 @@ export const CameraViewfinder: React.FC<CameraViewfinderProps> = ({
     };
   }, [camera.videoRef]);
 
-  // Compute cropped output canvas matching user's chosen aspect ratio
   const buildCroppedFrame = useCallback((): HTMLCanvasElement | null => {
-    const glCanvas = displayCanvasRef.current;
-    if (!glCanvas) return null;
-    const w = glCanvas.width;
-    const h = glCanvas.height;
-
+    const canvas = displayCanvasRef.current;
+    if (!canvas) return null;
+    const w = canvas.width;
+    const h = canvas.height;
     let outW = w;
     let outH = h;
     if (aspectRatio === '1:1') {
@@ -370,26 +471,22 @@ export const CameraViewfinder: React.FC<CameraViewfinderProps> = ({
       outW = w;
       outH = Math.round((w * 9) / 16);
     }
-
     const out = document.createElement('canvas');
     out.width = outW;
     out.height = outH;
     const ctx = out.getContext('2d');
     if (!ctx) return null;
     const sy = Math.round((h - outH) * 0.5);
-    ctx.drawImage(glCanvas, 0, sy, outW, outH, 0, 0, outW, outH);
+    ctx.drawImage(canvas, 0, sy, outW, outH, 0, 0, outW, outH);
     return out;
   }, [aspectRatio]);
 
-  // Always keep a ref to the latest finalizeCapturedPhoto so capturePhoto never uses stale GPS/profile/settings
   const finalizeRef = useRef<(rawCanvas: HTMLCanvasElement, extraTags: string[]) => void>(() => {});
 
-  // Capture photo (normal or AI Long Exposure multi-frame blending)
   const capturePhoto = useCallback(async () => {
     Haptics.shutterRelease(settings.hapticsEnabled);
 
-    if (mode === 'LONG EXP') {
-      // Multi-frame AI Long Exposure light-trail accumulation (1.4s)
+    if (format === 'Phơi sáng dài AI') {
       const frames: HTMLCanvasElement[] = [];
       const total = 10;
       for (let i = 0; i < total; i++) {
@@ -414,17 +511,17 @@ export const CameraViewfinder: React.FC<CameraViewfinderProps> = ({
         }
         mctx.globalAlpha = 1;
       }
-      finalizeRef.current(merged, ['Long Exposure', 'AI Phơi sáng']);
+      finalizeRef.current(merged, ['Phơi sáng dài AI']);
       return;
     }
 
     setShutterFlash(true);
-    window.setTimeout(() => setShutterFlash(false), 220);
+    window.setTimeout(() => setShutterFlash(false), 200);
 
     const frame = buildCroppedFrame();
     if (!frame) return;
     finalizeRef.current(frame, []);
-  }, [mode, buildCroppedFrame, settings.hapticsEnabled]);
+  }, [format, buildCroppedFrame, settings.hapticsEnabled]);
 
   const finalizeCapturedPhoto = useCallback(
     (rawCanvas: HTMLCanvasElement, extraTags: string[]) => {
@@ -441,21 +538,20 @@ export const CameraViewfinder: React.FC<CameraViewfinderProps> = ({
       const stamped = applyPhotoWatermark(rawCanvas, {
         geo: effectiveGeo,
         profile: activeProfile,
-        lensLabel,
+        lensLabel: mode === 'PORTRAIT' ? `${lensLabel} f/${apertureF.toFixed(1)}` : lensLabel,
         iso: manual.iso,
-        shutterSpeed: mode === 'LONG EXP' ? '2.0s AI' : manual.shutterSpeed,
+        shutterSpeed: format === 'Phơi sáng dài AI' ? '2.0s AI' : manual.shutterSpeed,
         settings: settings.watermark
       });
 
       const dt = formatDateTimeVN(effectiveGeo.timestamp);
-      const sceneTag =
-        composition.scene === 'night'
-          ? 'Chụp đêm'
-          : composition.scene === 'portrait'
-            ? 'Chân dung'
-            : composition.scene === 'macro'
-              ? 'Cận cảnh'
-              : 'Phong cảnh';
+      const modeTags = [
+        activeProfile.brand,
+        mode === 'PORTRAIT' ? `Xóa phông f/${apertureF.toFixed(1)}` : '',
+        seasonEffect !== 'none' ? SEASON_OPTIONS.find((s) => s.id === seasonEffect)?.label || '' : '',
+        liveBackground !== 'none' ? 'Đổi nền AI' : '',
+        ...extraTags
+      ].filter(Boolean);
 
       const item: CapturedItem = {
         id: `cap_${Date.now()}`,
@@ -470,14 +566,14 @@ export const CameraViewfinder: React.FC<CameraViewfinderProps> = ({
         brand: activeProfile.brand,
         lensLabel,
         iso: manual.iso,
-        shutterSpeed: mode === 'LONG EXP' ? '2.0s' : manual.shutterSpeed,
+        shutterSpeed: format === 'Phơi sáng dài AI' ? '2.0s' : manual.shutterSpeed,
         ev: manual.ev,
         gps: {
           lat: effectiveGeo.latitude,
           lng: effectiveGeo.longitude,
           locationLabel: effectiveGeo.locationLabel
         },
-        aiTags: Array.from(new Set([activeProfile.brand, sceneTag, format.split(' ')[0], ...extraTags])),
+        aiTags: Array.from(new Set(modeTags)),
         isBestShot: composition.isLevel
       };
 
@@ -489,28 +585,15 @@ export const CameraViewfinder: React.FC<CameraViewfinderProps> = ({
       }
     },
     [
-      device.lenses,
-      zoom,
-      geo,
-      activeProfile,
-      manual.iso,
-      manual.shutterSpeed,
-      manual.ev,
-      mode,
-      settings.watermark,
-      composition.scene,
-      composition.isLevel,
-      format,
-      aspectRatio,
-      onCaptureComplete,
-      onOpenEditor,
-      showToast
+      device.lenses, zoom, geo, activeProfile, manual.iso, manual.shutterSpeed, manual.ev,
+      mode, apertureF, seasonEffect, liveBackground, settings.watermark,
+      composition.isLevel, format, aspectRatio, onCaptureComplete, onOpenEditor, showToast
     ]
   );
 
   finalizeRef.current = finalizeCapturedPhoto;
 
-  // Start / stop Pro Video / QuickTake recording directly from graded canvas stream!
+  // Quay video trực tiếp từ canvas đã ghép màu, đổi nền, 4 mùa & Logo/Dự án/Ghi chú watermark!
   const startVideoRecording = useCallback(() => {
     const canvas = displayCanvasRef.current;
     if (!canvas || isRecording) return;
@@ -529,7 +612,8 @@ export const CameraViewfinder: React.FC<CameraViewfinderProps> = ({
       recorder.onstop = () => {
         const blob = new Blob(recordedChunksRef.current, { type: 'video/webm' });
         const url = URL.createObjectURL(blob);
-        const dt = formatDateTimeVN(new Date());
+        const effGeo = resolveEffectiveGeoStamp({ ...geo, timestamp: new Date() }, settings.watermark);
+        const dt = formatDateTimeVN(effGeo.timestamp);
         onCaptureComplete({
           id: `vid_${Date.now()}`,
           kind: 'video',
@@ -546,36 +630,26 @@ export const CameraViewfinder: React.FC<CameraViewfinderProps> = ({
           shutterSpeed: '1/120',
           ev: manual.ev,
           gps: {
-            lat: geo.latitude,
-            lng: geo.longitude,
-            locationLabel: geo.locationLabel
+            lat: effGeo.latitude,
+            lng: effGeo.longitude,
+            locationLabel: effGeo.locationLabel
           },
-          aiTags: ['Pro Video', activeProfile.brand, settings.audioFocusEnabled ? 'Audio Focus' : 'Live LUT'],
+          aiTags: ['Quay phim', activeProfile.brand, settings.watermark.showLogo ? 'Có Logo' : 'Màu trực tiếp'],
           durationSec: recordSeconds
         });
-        showToast('Đã lưu Video Live LUT!');
+        showToast('Đã lưu video kèm màu giả lập & watermark!');
       };
       recorder.start();
       mediaRecorderRef.current = recorder;
       setIsRecording(true);
     } catch {
-      showToast('Đang quay mô phỏng Pro Video');
+      showToast('Đang quay mô phỏng Video');
       setIsRecording(true);
     }
   }, [
-    isRecording,
-    settings.hapticsEnabled,
-    settings.audioFocusEnabled,
-    format,
-    aspectRatio,
-    activeProfile,
-    zoom,
-    manual.iso,
-    manual.ev,
-    geo,
-    recordSeconds,
-    onCaptureComplete,
-    showToast
+    isRecording, settings.hapticsEnabled, settings.watermark,
+    format, aspectRatio, activeProfile, zoom, manual.iso, manual.ev,
+    geo, recordSeconds, onCaptureComplete, showToast
   ]);
 
   const stopVideoRecording = useCallback(() => {
@@ -587,27 +661,101 @@ export const CameraViewfinder: React.FC<CameraViewfinderProps> = ({
     setRecordLocked(false);
   }, []);
 
-  // Viewfinder direct gesture handlers (Tap focus, vertical EV drag, horizontal LUT swipe)
+  // Thực thi lệnh đổi Background hoặc 4 Mùa bằng dòng lệnh / giọng nói trực tiếp trên màn hình chụp
+  const applyVoiceOrTextCameraCommand = (text: string) => {
+    const clean = text.trim();
+    if (!clean) return;
+    const bg = parseBackgroundCommand(clean);
+    const season = parseSeasonCommand(clean);
+    if (bg) {
+      setLiveBackground(bg.id);
+      Haptics.aiSuccess(settings.hapticsEnabled);
+      showToast(bg.id === 'none' ? 'Đã khôi phục nền gốc' : `Đổi nền AI: ${bg.label}`);
+      setBgCommandInput('');
+      return;
+    }
+    if (season) {
+      setSeasonEffect(season);
+      Haptics.aiSuccess(settings.hapticsEnabled);
+      const opt = SEASON_OPTIONS.find((s) => s.id === season);
+      showToast(`4 Mùa AI: ${opt?.icon || ''} ${opt?.label || ''}`);
+      setBgCommandInput('');
+      return;
+    }
+    // Mặc định áp nền phù hợp theo cảm hứng văn bản
+    setLiveBackground('beach-sunset');
+    showToast(`Đổi nền AI theo lệnh: ${clean}`);
+    setBgCommandInput('');
+  };
+
+  const toggleBgVoiceMic = () => {
+    const SpeechRec =
+      (window as unknown as { SpeechRecognition?: new () => SpeechRecognitionLike; webkitSpeechRecognition?: new () => SpeechRecognitionLike })
+        .SpeechRecognition ||
+      (window as unknown as { webkitSpeechRecognition?: new () => SpeechRecognitionLike }).webkitSpeechRecognition;
+
+    if (!SpeechRec) {
+      showToast('Hãy gõ lệnh đổi nền hoặc chọn mẫu phía dưới');
+      return;
+    }
+    if (isBgListening) {
+      setIsBgListening(false);
+      return;
+    }
+    try {
+      const rec = new SpeechRec();
+      rec.lang = 'vi-VN';
+      rec.interimResults = false;
+      setIsBgListening(true);
+      rec.onresult = (e) => {
+        const transcript = e.results?.[0]?.[0]?.transcript || '';
+        setIsBgListening(false);
+        if (transcript) {
+          setBgCommandInput(transcript);
+          applyVoiceOrTextCameraCommand(transcript);
+        }
+      };
+      rec.onerror = () => setIsBgListening(false);
+      rec.onend = () => setIsBgListening(false);
+      rec.start();
+    } catch {
+      setIsBgListening(false);
+    }
+  };
+
+  // Tải ảnh Logo tùy chỉnh cho Watermark
+  const handleLogoUpload = (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    const reader = new FileReader();
+    reader.onload = () => {
+      if (typeof reader.result === 'string') {
+        onUpdateWatermark({
+          ...settings.watermark,
+          showLogo: true,
+          logoDataUrl: reader.result
+        });
+        showToast('Đã chèn Logo lên ảnh & video');
+      }
+    };
+    reader.readAsDataURL(file);
+  };
+
+  // Chạm khung ngắm: Khóa nét / Bám mắt chủ thể / Kéo dọc EV / Vuốt ngang đổi màu
   const handleViewfinderPointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
     const rect = e.currentTarget.getBoundingClientRect();
-    swipeStartRef.current = {
-      x: e.clientX,
-      y: e.clientY,
-      time: Date.now(),
-      startEv: manual.ev
-    };
+    swipeStartRef.current = { x: e.clientX, y: e.clientY, time: Date.now(), startEv: manual.ev };
     const rx = ((e.clientX - rect.left) / rect.width) * 100;
     const ry = ((e.clientY - rect.top) / rect.height) * 100;
     const normX = Math.max(0.1, Math.min(0.9, rx / 100));
     const normY = Math.max(0.1, Math.min(0.9, ry / 100));
     setFocusPoint({ x: Math.max(12, Math.min(88, rx)), y: Math.max(12, Math.min(88, ry)) });
 
-    // Nếu đang bật Tracking AI, chạm vào bất kỳ chủ thể nào sẽ khóa bám nét ngay vào đối tượng đó
-    if (trackingEnabled && displayCanvasRef.current && trackerRef.current) {
-      const locked = trackerRef.current.lockTargetAt(displayCanvasRef.current, normX, normY);
+    if (trackingEnabled && glCanvasRef.current && trackerRef.current) {
+      const locked = trackerRef.current.lockTargetAt(glCanvasRef.current, normX, normY);
       setTrackingState(locked);
       Haptics.lensSwitch(settings.hapticsEnabled);
-      showToast('Tracking AI • Đã khóa bám nét chủ thể');
+      showToast('Eye-AF • Đã khóa bám theo mắt chủ thể');
     }
   };
 
@@ -616,8 +764,6 @@ export const CameraViewfinder: React.FC<CameraViewfinderProps> = ({
     if (!start) return;
     const dx = e.clientX - start.x;
     const dy = e.clientY - start.y;
-
-    // Vertical drag next to reticle adjusts EV smoothly
     if (Math.abs(dy) > 16 && Math.abs(dy) > Math.abs(dx) * 1.4) {
       setIsDraggingControl(true);
       const nextEv = Math.max(-2.0, Math.min(2.0, Number((start.startEv - dy / 90).toFixed(1))));
@@ -635,25 +781,18 @@ export const CameraViewfinder: React.FC<CameraViewfinderProps> = ({
     if (!start) return;
     const dx = e.clientX - start.x;
     const dy = e.clientY - start.y;
-
-    // Horizontal swipe across viewfinder switches Live Film Profile!
     if (Math.abs(dx) > 52 && Math.abs(dx) > Math.abs(dy) * 1.4) {
       const idx = FILM_PROFILES.findIndex((p) => p.id === profileId);
       const nextIdx =
-        dx < 0
-          ? (idx + 1) % FILM_PROFILES.length
-          : (idx - 1 + FILM_PROFILES.length) % FILM_PROFILES.length;
+        dx < 0 ? (idx + 1) % FILM_PROFILES.length : (idx - 1 + FILM_PROFILES.length) % FILM_PROFILES.length;
       selectProfile(FILM_PROFILES[nextIdx]);
     }
   };
 
-  // Shutter button handlers: tap to shoot, press-hold QuickTake, swipe right to lock video
   const handleShutterDown = (e: React.PointerEvent<HTMLButtonElement>) => {
     shutterStartXRef.current = e.clientX;
     if (mode === 'VIDEO') return;
-    shutterHoldTimerRef.current = window.setTimeout(() => {
-      startVideoRecording();
-    }, 360);
+    shutterHoldTimerRef.current = window.setTimeout(() => startVideoRecording(), 360);
   };
 
   const handleShutterMove = (e: React.PointerEvent<HTMLButtonElement>) => {
@@ -677,9 +816,7 @@ export const CameraViewfinder: React.FC<CameraViewfinderProps> = ({
       stopVideoRecording();
       return;
     }
-    if (!isRecording) {
-      capturePhoto();
-    }
+    if (!isRecording) capturePhoto();
   };
 
   const effectiveGeo = useMemo(
@@ -690,12 +827,20 @@ export const CameraViewfinder: React.FC<CameraViewfinderProps> = ({
   const coordStr = formatCoordCompact(effectiveGeo.latitude, effectiveGeo.longitude);
   const shutterIdx = Math.max(0, SHUTTER_SPEEDS.indexOf(manual.shutterSpeed));
   const isoIdx = Math.max(0, ISO_VALUES.indexOf(manual.iso));
-
   const formatDuration = (sec: number) =>
     `${String(Math.floor(sec / 60)).padStart(2, '0')}:${String(sec % 60).padStart(2, '0')}`;
-
-  // Aspect ratio semi-transparent matte heights
   const mattePct = aspectRatio === '1:1' ? 12.5 : aspectRatio === '16:9' ? 22 : 0;
+
+  const shortFormatPill =
+    format === 'Phơi sáng dài AI'
+      ? 'Phơi sáng'
+      : format === 'ProRAW 48MP'
+        ? 'RAW 48MP'
+        : format === 'RAW 12MP'
+          ? 'RAW 12MP'
+          : format === 'Apple Log 4K60'
+            ? 'LOG 4K60'
+            : format.split(' ')[0];
 
   return (
     <div
@@ -710,7 +855,7 @@ export const CameraViewfinder: React.FC<CameraViewfinderProps> = ({
         paddingBottom: 'var(--safe-bottom)'
       }}
     >
-      {/* Thẻ video camera luôn tồn tại kích thước 1px để iOS Safari/PWA giải mã luồng camera thật */}
+      {/* Thẻ video 1px luôn giải mã luồng camera thật trên iOS Safari */}
       <video
         ref={camera.videoRef}
         playsInline
@@ -728,13 +873,13 @@ export const CameraViewfinder: React.FC<CameraViewfinderProps> = ({
       />
 
       {/* ══════════════════════════════════════════════════
-          TIER 1: TOP STATUS BAR (Gọn gàng 3 cột cân đối)
+          TẦNG 1: THANH TRẠNG THÁI TRÊN CÙNG (3 CỘT CÂN ĐỐI)
          ══════════════════════════════════════════════════ */}
       <div
         className={`hud-fade ${isDraggingControl ? 'is-faded' : ''}`}
         style={{
-          height: 48,
-          padding: '6px 12px',
+          height: 46,
+          padding: '5px 12px',
           display: 'grid',
           gridTemplateColumns: '1fr auto 1fr',
           alignItems: 'center',
@@ -743,7 +888,7 @@ export const CameraViewfinder: React.FC<CameraViewfinderProps> = ({
           flexShrink: 0
         }}
       >
-        {/* Top-Left: Format Pill -> opens Thumb-Zone bottom sheet */}
+        {/* Trái: Định dạng (tích hợp Ảnh RAW & Phơi sáng dài) */}
         <div style={{ display: 'flex', justifyContent: 'flex-start' }}>
           <button
             onClick={() => {
@@ -758,19 +903,19 @@ export const CameraViewfinder: React.FC<CameraViewfinderProps> = ({
               padding: '5px 9px',
               borderRadius: 10,
               color: '#f8fafc',
-              fontSize: 11,
+              fontSize: 10.8,
               fontWeight: 700,
               whiteSpace: 'nowrap',
               cursor: 'pointer'
             }}
           >
-            <span style={{ color: '#f5b82e' }}>{format.split(' ')[0]}</span>
+            <span style={{ color: '#f5b82e' }}>{shortFormatPill}</span>
             <span style={{ opacity: 0.45 }}>•</span>
             <span>{aspectRatio}</span>
           </button>
         </div>
 
-        {/* Top-Center: Electronic Level & Brand Title OR Recording Timer */}
+        {/* Giữa: CameraAi.LTD + Thước thủy điện tử hoặc bộ đếm quay phim */}
         {isRecording ? (
           <div
             style={{
@@ -785,16 +930,13 @@ export const CameraViewfinder: React.FC<CameraViewfinderProps> = ({
               fontWeight: 700
             }}
           >
-            <span
-              className="rec-blink"
-              style={{ width: 7, height: 7, borderRadius: '50%', background: '#ef4444' }}
-            />
+            <span className="rec-blink" style={{ width: 7, height: 7, borderRadius: '50%', background: '#ef4444' }} />
             <span className="mono-num">{formatDuration(recordSeconds)}</span>
             {settings.audioFocusEnabled && <Mic size={11} color="#f5b82e" />}
           </div>
         ) : (
           <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 2 }}>
-            <div style={{ display: 'flex', alignItems: 'center', gap: 4, fontSize: 11, color: 'rgba(255,255,255,0.88)', whiteSpace: 'nowrap' }}>
+            <div style={{ display: 'flex', alignItems: 'center', gap: 4, fontSize: 11, color: 'rgba(255,255,255,0.9)', whiteSpace: 'nowrap' }}>
               {composition.scene === 'night' ? (
                 <Moon size={11} color="#f5b82e" />
               ) : composition.scene === 'macro' ? (
@@ -808,8 +950,7 @@ export const CameraViewfinder: React.FC<CameraViewfinderProps> = ({
               )}
               <span style={{ fontWeight: 700 }}>CameraAi.LTD</span>
             </div>
-            {/* Ultra-thin Electronic Level */}
-            <div style={{ position: 'relative', width: 46, height: 6, display: 'grid', placeItems: 'center' }}>
+            <div style={{ position: 'relative', width: 46, height: 5, display: 'grid', placeItems: 'center' }}>
               <div style={{ width: '100%', height: 1, background: 'rgba(255,255,255,0.22)' }} />
               <div
                 style={{
@@ -826,8 +967,8 @@ export const CameraViewfinder: React.FC<CameraViewfinderProps> = ({
           </div>
         )}
 
-        {/* Top-Right: Flash + Histogram Toggle + Settings */}
-        <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'flex-end', gap: 6 }}>
+        {/* Phải: Flash + Biểu đồ sáng + Cài đặt */}
+        <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'flex-end', gap: 5 }}>
           <button
             onClick={() => {
               Haptics.dialTick(settings.hapticsEnabled);
@@ -835,10 +976,7 @@ export const CameraViewfinder: React.FC<CameraViewfinderProps> = ({
             }}
             className="glass-pill"
             title="Đèn Flash"
-            style={{
-              ...topBtnStyle,
-              color: camera.torchEnabled ? '#f5b82e' : 'rgba(255,255,255,0.82)'
-            }}
+            style={{ ...topBtnStyle, color: camera.torchEnabled ? '#f5b82e' : 'rgba(255,255,255,0.85)' }}
           >
             {camera.torchEnabled ? <Zap size={14} fill="#f5b82e" /> : <ZapOff size={14} />}
           </button>
@@ -849,10 +987,7 @@ export const CameraViewfinder: React.FC<CameraViewfinderProps> = ({
             }}
             className="glass-pill"
             title="Biểu đồ sáng (Histogram)"
-            style={{
-              ...topBtnStyle,
-              color: settings.showHistogram ? '#f5b82e' : 'rgba(255,255,255,0.72)'
-            }}
+            style={{ ...topBtnStyle, color: settings.showHistogram ? '#f5b82e' : 'rgba(255,255,255,0.75)' }}
           >
             <BarChart3 size={14} />
           </button>
@@ -871,7 +1006,7 @@ export const CameraViewfinder: React.FC<CameraViewfinderProps> = ({
       </div>
 
       {/* ══════════════════════════════════════════════════
-          TIER 2: INTERACTIVE VIEWFINDER (65–70% clean space)
+          TẦNG 2: KHUNG NGẮM TƯƠNG TÁC TRỰC TIẾP
          ══════════════════════════════════════════════════ */}
       <div
         onPointerDown={handleViewfinderPointerDown}
@@ -888,48 +1023,20 @@ export const CameraViewfinder: React.FC<CameraViewfinderProps> = ({
           touchAction: 'none'
         }}
       >
-        {/* Real-time WebGL2 Camera + Brand Color Simulation Canvas */}
         <canvas
           ref={displayCanvasRef}
-          style={{
-            width: '100%',
-            height: '100%',
-            objectFit: 'cover',
-            display: 'block'
-          }}
+          style={{ width: '100%', height: '100%', objectFit: 'cover', display: 'block' }}
         />
 
-        {/* Semi-transparent crop masks for 1:1 and 16:9 */}
+        {/* Viền mờ tỷ lệ 1:1 / 16:9 */}
         {mattePct > 0 && (
           <>
-            <div
-              style={{
-                position: 'absolute',
-                top: 0,
-                left: 0,
-                right: 0,
-                height: `${mattePct}%`,
-                background: 'rgba(0,0,0,0.62)',
-                borderBottom: '1px solid rgba(255,255,255,0.2)',
-                pointerEvents: 'none'
-              }}
-            />
-            <div
-              style={{
-                position: 'absolute',
-                bottom: 0,
-                left: 0,
-                right: 0,
-                height: `${mattePct}%`,
-                background: 'rgba(0,0,0,0.62)',
-                borderTop: '1px solid rgba(255,255,255,0.2)',
-                pointerEvents: 'none'
-              }}
-            />
+            <div style={{ position: 'absolute', top: 0, left: 0, right: 0, height: `${mattePct}%`, background: 'rgba(0,0,0,0.62)', borderBottom: '1px solid rgba(255,255,255,0.2)', pointerEvents: 'none' }} />
+            <div style={{ position: 'absolute', bottom: 0, left: 0, right: 0, height: `${mattePct}%`, background: 'rgba(0,0,0,0.62)', borderTop: '1px solid rgba(255,255,255,0.2)', pointerEvents: 'none' }} />
           </>
         )}
 
-        {/* Rule of Thirds Grid */}
+        {/* Lưới bố cục 3x3 */}
         {settings.showGrid && (
           <div style={{ position: 'absolute', inset: 0, pointerEvents: 'none' }}>
             <div style={{ position: 'absolute', left: '33.33%', top: 0, bottom: 0, width: 1, background: 'rgba(255,255,255,0.16)' }} />
@@ -939,22 +1046,26 @@ export const CameraViewfinder: React.FC<CameraViewfinderProps> = ({
           </div>
         )}
 
-        {/* Top-inside Viewfinder: Live Histogram + Camera Source Status */}
+        {/* Hướng dẫn tạo dáng (Pose Guide SVG Overlay) */}
+        {activePose && <PoseGuideOverlay pose={activePose} />}
+
+        {/* Thanh công cụ nhanh trên khung ngắm (Màu phim | Bám mắt AI | Tạo dáng | Đổi nền AI) */}
         <div
           className={`hud-fade ${isDraggingControl ? 'is-faded' : ''}`}
           style={{
             position: 'absolute',
-            top: 10,
-            left: 10,
-            right: 10,
+            top: 9,
+            left: 9,
+            right: 9,
             display: 'flex',
             alignItems: 'flex-start',
             justifyContent: 'space-between',
-            pointerEvents: 'none'
+            pointerEvents: 'none',
+            zIndex: 16
           }}
         >
-          {/* Cột trái trên khung ngắm: Tên màu giả lập + Nút Theo dõi AI gọn gàng */}
-          <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'flex-start', gap: 6, pointerEvents: 'auto' }}>
+          <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'flex-start', gap: 5, pointerEvents: 'auto' }}>
+            {/* Nhãn màu giả lập đang chạy */}
             <div
               className="glass-pill"
               style={{
@@ -963,76 +1074,118 @@ export const CameraViewfinder: React.FC<CameraViewfinderProps> = ({
                 display: 'inline-flex',
                 alignItems: 'center',
                 gap: 6,
-                fontSize: 11,
+                fontSize: 10.5,
                 fontWeight: 700,
                 cursor: 'pointer',
                 whiteSpace: 'nowrap'
               }}
+              onPointerDown={(e) => e.stopPropagation()}
               onClick={(e) => {
                 e.stopPropagation();
                 setShowBrandDrawer((v) => !v);
               }}
             >
-              <span
-                style={{
-                  width: 7,
-                  height: 7,
-                  borderRadius: '50%',
-                  background: activeProfile.badgeColor,
-                  boxShadow: `0 0 8px ${activeProfile.badgeColor}`
-                }}
-              />
+              <span style={{ width: 7, height: 7, borderRadius: '50%', background: activeProfile.badgeColor, boxShadow: `0 0 8px ${activeProfile.badgeColor}` }} />
               <span style={{ color: 'rgba(255,255,255,0.72)' }}>{activeProfile.brand}</span>
               <span style={{ color: '#fff' }}>{activeProfile.name}</span>
             </div>
 
-            <button
-              onClick={(e) => {
-                e.stopPropagation();
-                const next = !trackingEnabled;
-                setTrackingEnabled(next);
-                Haptics.lensSwitch(settings.hapticsEnabled);
-                if (next && displayCanvasRef.current && trackerRef.current) {
-                  trackerRef.current.reset();
-                  const locked = trackerRef.current.autoLockSubject(displayCanvasRef.current);
-                  setTrackingState(locked);
-                  showToast('Tracking AI: Bật (chạm chủ thể để khóa nét)');
-                } else {
-                  trackerRef.current?.reset();
-                  setTrackingState((s) => ({ ...s, enabled: false, status: 'idle' }));
-                  showToast('Tracking AI: Tắt');
-                }
-              }}
-              className="glass-pill"
-              title="Tracking AI — Bám nét chủ thể tự động"
-              style={{
-                padding: '4px 9px',
-                borderRadius: 99,
-                border: trackingEnabled ? '1px solid #34d399' : '1px solid rgba(255,255,255,0.14)',
-                background: trackingEnabled ? 'rgba(16, 185, 129, 0.24)' : 'rgba(16, 16, 20, 0.72)',
-                color: trackingEnabled ? '#6ee7b7' : 'rgba(255,255,255,0.86)',
-                display: 'inline-flex',
-                alignItems: 'center',
-                gap: 5,
-                fontSize: 10.5,
-                fontWeight: 700,
-                whiteSpace: 'nowrap',
-                cursor: 'pointer'
-              }}
-            >
-              <Crosshair size={12} />
-              <span>{trackingEnabled ? 'Đang bám nét AI' : 'Tracking AI'}</span>
-            </button>
+            {/* 3 nút AI nhanh 1 chạm: Bám mắt AI | Tạo dáng | Đổi nền AI */}
+            <div style={{ display: 'flex', flexWrap: 'wrap', gap: 5 }}>
+              <button
+                onPointerDown={(e) => e.stopPropagation()}
+                onClick={(e) => {
+                  e.stopPropagation();
+                  const next = !trackingEnabled;
+                  setTrackingEnabled(next);
+                  Haptics.lensSwitch(settings.hapticsEnabled);
+                  if (next && glCanvasRef.current && trackerRef.current) {
+                    trackerRef.current.reset();
+                    const locked = trackerRef.current.autoLockSubject(glCanvasRef.current);
+                    setTrackingState(locked);
+                    showToast('Bám mắt AI (Eye-AF): Bật');
+                  } else {
+                    trackerRef.current?.reset();
+                    setTrackingState((s) => ({ ...s, enabled: false, status: 'idle' }));
+                    showToast('Bám mắt AI: Tắt');
+                  }
+                }}
+                className="glass-pill"
+                style={{
+                  ...miniFeaturePill,
+                  borderColor: trackingEnabled ? '#34d399' : 'rgba(255,255,255,0.16)',
+                  background: trackingEnabled ? 'rgba(16,185,129,0.24)' : 'rgba(14,14,18,0.72)',
+                  color: trackingEnabled ? '#6ee7b7' : '#f1f5f9'
+                }}
+              >
+                <Eye size={11} />
+                <span>{trackingEnabled ? 'Bám mắt: Bật' : 'Bám mắt AI'}</span>
+              </button>
+
+              <button
+                onPointerDown={(e) => e.stopPropagation()}
+                onClick={(e) => {
+                  e.stopPropagation();
+                  Haptics.dialTick(settings.hapticsEnabled);
+                  setShowPoseSheet(true);
+                }}
+                className="glass-pill"
+                style={{
+                  ...miniFeaturePill,
+                  borderColor: activePose ? '#f5b82e' : 'rgba(255,255,255,0.16)',
+                  background: activePose ? 'rgba(245,184,46,0.22)' : 'rgba(14,14,18,0.72)',
+                  color: activePose ? '#fef08a' : '#f1f5f9'
+                }}
+              >
+                <User size={11} />
+                <span>{activePose ? 'Tạo dáng: Bật' : 'Tạo dáng'}</span>
+              </button>
+
+              <button
+                onPointerDown={(e) => e.stopPropagation()}
+                onClick={(e) => {
+                  e.stopPropagation();
+                  Haptics.dialTick(settings.hapticsEnabled);
+                  setShowBgSheet(true);
+                }}
+                className="glass-pill"
+                style={{
+                  ...miniFeaturePill,
+                  borderColor: liveBackground !== 'none' ? '#38bdf8' : 'rgba(255,255,255,0.16)',
+                  background: liveBackground !== 'none' ? 'rgba(56,189,248,0.22)' : 'rgba(14,14,18,0.72)',
+                  color: liveBackground !== 'none' ? '#bae6fd' : '#f1f5f9'
+                }}
+              >
+                <ImageIcon size={11} />
+                <span>{liveBackground !== 'none' ? 'Nền AI: Bật' : 'Đổi nền AI'}</span>
+              </button>
+            </div>
           </div>
 
-          <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'flex-end', gap: 6, pointerEvents: 'auto' }}>
+          <div
+            style={{
+              display: 'flex',
+              flexDirection: 'column',
+              alignItems: 'flex-end',
+              gap: 5,
+              pointerEvents: 'auto',
+              marginTop:
+                settings.watermark.enabled &&
+                ((settings.watermark.showLogo && settings.watermark.logoDataUrl) ||
+                  (settings.watermark.showProjectName && settings.watermark.projectName.trim()) ||
+                  (settings.watermark.showNote && settings.watermark.customNote.trim()))
+                  ? 52
+                  : 0
+            }}
+          >
             {settings.showHistogram && <LiveHistogram data={histogram} />}
           </div>
         </div>
 
-        {/* Compact camera-retry pill in bottom-right corner (never overlaps histogram or composition badge) */}
+        {/* Nút Bật Camera góc dưới phải khi chạy khung cảnh mẫu */}
         {!camera.isLiveCamera && !isDraggingControl && (
           <button
+            onPointerDown={(e) => e.stopPropagation()}
             onClick={(e) => {
               e.stopPropagation();
               camera.retryCamera();
@@ -1044,7 +1197,7 @@ export const CameraViewfinder: React.FC<CameraViewfinderProps> = ({
               right: 10,
               padding: '4px 9px',
               borderRadius: 99,
-              fontSize: 9.5,
+              fontSize: 10,
               fontWeight: 600,
               color: '#38bdf8',
               display: 'flex',
@@ -1053,150 +1206,137 @@ export const CameraViewfinder: React.FC<CameraViewfinderProps> = ({
               cursor: 'pointer',
               zIndex: 15
             }}
-            title={camera.cameraError || 'Kết nối camera thật'}
           >
-            <Camera size={10} />
+            <Camera size={11} />
             Bật Camera
           </button>
         )}
 
-        {/* AI Composition Guide Overlay */}
-        {settings.aiCompositionEnabled && !isDraggingControl && (
-          <>
-            {/* Golden Ratio subtle dashed target frame */}
-            <div
-              style={{
-                position: 'absolute',
-                left: `${composition.goldenTarget.x * 100 - 16}%`,
-                top: `${composition.goldenTarget.y * 100 - 14}%`,
-                width: '32%',
-                height: '28%',
-                border: `1px dashed ${composition.isLevel ? 'rgba(52,211,153,0.48)' : 'rgba(245,184,46,0.52)'}`,
-                borderRadius: 10,
-                pointerEvents: 'none',
-                transition: 'all 320ms ease'
-              }}
-            />
-            <div
-              className="glass-pill"
-              style={{
-                position: 'absolute',
-                top: 72,
-                left: '50%',
-                transform: 'translateX(-50%)',
-                padding: '4px 11px',
-                borderRadius: 99,
-                fontSize: 10.5,
-                fontWeight: 600,
-                color: composition.isLevel ? '#6ee7b7' : '#fde68a',
-                whiteSpace: 'nowrap',
-                pointerEvents: 'none'
-              }}
-            >
-              {composition.arrow === 'left' && '← '}
-              {composition.arrow === 'right' && '→ '}
-              {composition.arrow === 'down' && '↓ '}
-              {composition.suggestion}
-            </div>
-          </>
-        )}
-
-        {/* ── LỚP PHỦ TRACKING AI BÁM NÉT CHỦ THỂ THỜI GIAN THỰC ── */}
-        {trackingEnabled && trackingState.status !== 'idle' && (
+        {/* AI Composition Guide */}
+        {settings.aiCompositionEnabled && !isDraggingControl && !activePose && (
           <div
+            className="glass-pill"
             style={{
               position: 'absolute',
-              left: `${trackingState.x * 100}%`,
-              top: `${trackingState.y * 100}%`,
-              width: `${trackingState.w * 100}%`,
-              height: `${trackingState.h * 100}%`,
-              transform: 'translate(-50%, -50%)',
+              top: 74,
+              left: '50%',
+              transform: 'translateX(-50%)',
+              padding: '3px 10px',
+              borderRadius: 99,
+              fontSize: 10,
+              fontWeight: 600,
+              color: composition.isLevel ? '#6ee7b7' : '#fde68a',
+              whiteSpace: 'nowrap',
               pointerEvents: 'none',
-              transition: 'left 70ms linear, top 70ms linear',
-              zIndex: 18
+              zIndex: 14
             }}
           >
-            {/* 4 góc khung bám nét kiểu máy ảnh Sony/Canon Pro */}
-            <div style={{ position: 'absolute', top: 0, left: 0, width: 16, height: 16, borderTop: `2.5px solid ${trackingState.status === 'locked' ? '#34d399' : '#f5b82e'}`, borderLeft: `2.5px solid ${trackingState.status === 'locked' ? '#34d399' : '#f5b82e'}`, borderTopLeftRadius: 5 }} />
-            <div style={{ position: 'absolute', top: 0, right: 0, width: 16, height: 16, borderTop: `2.5px solid ${trackingState.status === 'locked' ? '#34d399' : '#f5b82e'}`, borderRight: `2.5px solid ${trackingState.status === 'locked' ? '#34d399' : '#f5b82e'}`, borderTopRightRadius: 5 }} />
-            <div style={{ position: 'absolute', bottom: 0, left: 0, width: 16, height: 16, borderBottom: `2.5px solid ${trackingState.status === 'locked' ? '#34d399' : '#f5b82e'}`, borderLeft: `2.5px solid ${trackingState.status === 'locked' ? '#34d399' : '#f5b82e'}`, borderBottomLeftRadius: 5 }} />
-            <div style={{ position: 'absolute', bottom: 0, right: 0, width: 16, height: 16, borderBottom: `2.5px solid ${trackingState.status === 'locked' ? '#34d399' : '#f5b82e'}`, borderRight: `2.5px solid ${trackingState.status === 'locked' ? '#34d399' : '#f5b82e'}`, borderBottomRightRadius: 5 }} />
+            {composition.arrow === 'left' && '← '}
+            {composition.arrow === 'right' && '→ '}
+            {composition.arrow === 'down' && '↓ '}
+            {composition.suggestion}
+          </div>
+        )}
 
-            {/* Tâm chữ thập nhỏ */}
-            <div style={{ position: 'absolute', left: '50%', top: '50%', width: 6, height: 6, borderRadius: '50%', transform: 'translate(-50%, -50%)', background: trackingState.status === 'locked' ? '#34d399' : '#f5b82e', boxShadow: '0 0 10px rgba(52,211,153,0.9)' }} />
-
-            {/* Nhãn trạng thái Tracking AI phía trên khung */}
+        {/* ── KHUNG TRACKING AI BÁM MẮT CHỦ THỂ (EYE-AF) ── */}
+        {trackingEnabled && trackingState.status !== 'idle' && (
+          <>
+            {/* Khung ngoài bám khuôn mặt / chủ thể */}
             <div
-              className="glass-pill mono-num"
               style={{
                 position: 'absolute',
-                top: -24,
-                left: '50%',
-                transform: 'translateX(-50%)',
-                padding: '2px 8px',
-                borderRadius: 99,
-                fontSize: 9.5,
-                fontWeight: 700,
-                whiteSpace: 'nowrap',
-                color: trackingState.status === 'locked' ? '#6ee7b7' : '#fde68a',
-                border: `1px solid ${trackingState.status === 'locked' ? 'rgba(52,211,153,0.55)' : 'rgba(245,184,46,0.55)'}`,
-                display: 'flex',
-                alignItems: 'center',
-                gap: 5,
-                pointerEvents: 'auto'
+                left: `${trackingState.x * 100}%`,
+                top: `${trackingState.y * 100}%`,
+                width: `${trackingState.w * 100}%`,
+                height: `${trackingState.h * 100}%`,
+                transform: 'translate(-50%, -50%)',
+                pointerEvents: 'none',
+                transition: 'left 70ms linear, top 70ms linear',
+                zIndex: 17
               }}
             >
-              <span>
-                {trackingState.status === 'locked'
-                  ? `✦ ${trackingState.label} • ${trackingState.confidence}%`
-                  : 'Đang tìm chủ thể...'}
-              </span>
-              <button
-                onClick={(e) => {
-                  e.stopPropagation();
-                  setTrackingEnabled(false);
-                  trackerRef.current?.reset();
-                  setTrackingState((s) => ({ ...s, enabled: false, status: 'idle' }));
-                }}
-                style={{
-                  background: 'transparent',
-                  border: 'none',
-                  color: '#fff',
-                  padding: 0,
-                  display: 'grid',
-                  placeItems: 'center',
-                  cursor: 'pointer'
-                }}
-                title="Tắt Tracking AI"
-              >
-                <X size={10} />
-              </button>
+              <div style={{ position: 'absolute', top: 0, left: 0, width: 14, height: 14, borderTop: '2px solid rgba(52,211,153,0.75)', borderLeft: '2px solid rgba(52,211,153,0.75)', borderTopLeftRadius: 5 }} />
+              <div style={{ position: 'absolute', top: 0, right: 0, width: 14, height: 14, borderTop: '2px solid rgba(52,211,153,0.75)', borderRight: '2px solid rgba(52,211,153,0.75)', borderTopRightRadius: 5 }} />
+              <div style={{ position: 'absolute', bottom: 0, left: 0, width: 14, height: 14, borderBottom: '2px solid rgba(52,211,153,0.75)', borderLeft: '2px solid rgba(52,211,153,0.75)', borderBottomLeftRadius: 5 }} />
+              <div style={{ position: 'absolute', bottom: 0, right: 0, width: 14, height: 14, borderBottom: '2px solid rgba(52,211,153,0.75)', borderRight: '2px solid rgba(52,211,153,0.75)', borderBottomRightRadius: 5 }} />
             </div>
 
-            {/* Gợi ý xoay máy nếu chủ thể đi sát mép khung */}
-            {trackingState.edgeHint && (
+            {/* Khung vuông sắc nét bên trong: KHÓA TRỰC TIẾP VÀO MẮT CHỦ THỂ (EYE-AF) */}
+            <div
+              style={{
+                position: 'absolute',
+                left: `${trackingState.eyeX * 100}%`,
+                top: `${trackingState.eyeY * 100}%`,
+                width: 34,
+                height: 34,
+                transform: 'translate(-50%, -50%)',
+                border: '2px solid #34d399',
+                borderRadius: 6,
+                boxShadow: '0 0 12px rgba(52,211,153,0.85)',
+                pointerEvents: 'none',
+                transition: 'left 65ms linear, top 65ms linear',
+                zIndex: 18
+              }}
+            >
+              <div style={{ position: 'absolute', left: '50%', top: '50%', width: 6, height: 6, borderRadius: '50%', transform: 'translate(-50%, -50%)', background: '#38bdf8', boxShadow: '0 0 8px #38bdf8' }} />
               <div
-                className="glass-pill"
+                className="glass-pill mono-num"
                 style={{
                   position: 'absolute',
-                  bottom: -24,
+                  top: -24,
                   left: '50%',
                   transform: 'translateX(-50%)',
                   padding: '2px 8px',
                   borderRadius: 99,
                   fontSize: 9.5,
-                  fontWeight: 600,
+                  fontWeight: 700,
                   whiteSpace: 'nowrap',
-                  color: '#fde68a'
+                  color: '#6ee7b7',
+                  border: '1px solid rgba(52,211,153,0.55)',
+                  display: 'flex',
+                  alignItems: 'center',
+                  gap: 4,
+                  pointerEvents: 'auto'
                 }}
               >
-                {trackingState.edgeHint}
+                <span>👁 {trackingState.label} • {trackingState.confidence}%</span>
+                <button
+                  onPointerDown={(e) => e.stopPropagation()}
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    setTrackingEnabled(false);
+                    trackerRef.current?.reset();
+                    setTrackingState((s) => ({ ...s, enabled: false, status: 'idle' }));
+                  }}
+                  style={{ background: 'transparent', border: 'none', color: '#fff', padding: 0, display: 'grid', placeItems: 'center', cursor: 'pointer' }}
+                >
+                  <X size={10} />
+                </button>
               </div>
-            )}
-          </div>
+              {trackingState.edgeHint && (
+                <div
+                  className="glass-pill"
+                  style={{
+                    position: 'absolute',
+                    bottom: -24,
+                    left: '50%',
+                    transform: 'translateX(-50%)',
+                    padding: '2px 8px',
+                    borderRadius: 99,
+                    fontSize: 9.5,
+                    fontWeight: 600,
+                    whiteSpace: 'nowrap',
+                    color: '#fde68a'
+                  }}
+                >
+                  {trackingState.edgeHint}
+                </div>
+              )}
+            </div>
+          </>
         )}
 
-        {/* Focus / Exposure Lock Reticle */}
+        {/* Vòng khóa nét & EV thông thường */}
         {focusPoint && !trackingEnabled && (
           <div
             style={{
@@ -1210,36 +1350,16 @@ export const CameraViewfinder: React.FC<CameraViewfinderProps> = ({
               gap: 8
             }}
           >
-            <div
-              style={{
-                width: 56,
-                height: 56,
-                borderRadius: '50%',
-                border: '1.5px solid #f5b82e',
-                boxShadow: '0 0 14px rgba(245,184,46,0.35)',
-                display: 'grid',
-                placeItems: 'center'
-              }}
-            >
+            <div style={{ width: 52, height: 52, borderRadius: '50%', border: '1.5px solid #f5b82e', display: 'grid', placeItems: 'center' }}>
               <div style={{ width: 4, height: 4, borderRadius: '50%', background: '#f5b82e' }} />
             </div>
-            <div
-              className="mono-num"
-              style={{
-                padding: '2px 6px',
-                borderRadius: 6,
-                background: 'rgba(0,0,0,0.68)',
-                color: '#f5b82e',
-                fontSize: 10,
-                fontWeight: 700
-              }}
-            >
+            <div className="mono-num" style={{ padding: '2px 6px', borderRadius: 6, background: 'rgba(0,0,0,0.68)', color: '#f5b82e', fontSize: 10, fontWeight: 700 }}>
               EV {manual.ev >= 0 ? `+${manual.ev.toFixed(1)}` : manual.ev.toFixed(1)}
             </div>
           </div>
         )}
 
-        {/* Profile switch / Capture toast */}
+        {/* Toast thông báo giữa khung ngắm */}
         {profileToast && (
           <div
             className="glass-pill"
@@ -1248,9 +1368,9 @@ export const CameraViewfinder: React.FC<CameraViewfinderProps> = ({
               top: '50%',
               left: '50%',
               transform: 'translate(-50%, -50%)',
-              padding: '8px 16px',
+              padding: '7px 14px',
               borderRadius: 99,
-              fontSize: 12.5,
+              fontSize: 12,
               fontWeight: 700,
               color: '#f5b82e',
               pointerEvents: 'none',
@@ -1261,31 +1381,19 @@ export const CameraViewfinder: React.FC<CameraViewfinderProps> = ({
           </div>
         )}
 
-        {/* Long Exposure Progress Overlay */}
+        {/* Tiến độ Phơi sáng dài AI */}
         {longExpProgress !== null && (
-          <div
-            style={{
-              position: 'absolute',
-              inset: 0,
-              background: 'rgba(0,0,0,0.42)',
-              display: 'flex',
-              flexDirection: 'column',
-              alignItems: 'center',
-              justifyContent: 'center',
-              gap: 10,
-              zIndex: 30
-            }}
-          >
+          <div style={{ position: 'absolute', inset: 0, background: 'rgba(0,0,0,0.45)', display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', gap: 10, zIndex: 30 }}>
             <div style={{ fontSize: 13, fontWeight: 700, color: '#f5b82e' }}>
               Phơi sáng dài AI • Đang gộp sáng ({longExpProgress}%)
             </div>
             <div style={{ width: 160, height: 4, borderRadius: 99, background: 'rgba(255,255,255,0.2)', overflow: 'hidden' }}>
-              <div style={{ width: `${longExpProgress}%`, height: '100%', background: '#f5b82e', transition: 'width 100ms linear' }} />
+              <div style={{ width: `${longExpProgress}%`, height: '100%', background: '#f5b82e' }} />
             </div>
           </div>
         )}
 
-        {/* ── LIVE GPS COORDINATES + LOCATION + DATE/TIME HUD (chạm để tùy chỉnh nhanh) ── */}
+        {/* ── THẺ THÔNG TIN THIẾT BỊ, VỊ TRÍ, TỌA ĐỘ & NGÀY GIỜ (CHẠM ĐỂ SỬA) ── */}
         {settings.watermark.enabled && (
           <div
             className={`hud-fade ${isDraggingControl ? 'is-faded' : ''}`}
@@ -1307,139 +1415,141 @@ export const CameraViewfinder: React.FC<CameraViewfinderProps> = ({
                 Haptics.dialTick(settings.hapticsEnabled);
                 setShowStampSheet(true);
               }}
-              title="Chạm để chỉnh sửa vị trí, địa điểm, tọa độ & ngày giờ"
-              style={{ pointerEvents: 'auto', cursor: 'pointer', maxWidth: '82%' }}
+              title="Chạm để chỉnh sửa Thiết bị, Logo, Dự án, Vị trí & Thời gian"
+              style={{ pointerEvents: 'auto', cursor: 'pointer', maxWidth: '80%' }}
             >
-              {settings.watermark.style === 'film-frame' ? (
-                <div
-                  className="mono-num"
-                  style={{
-                    textAlign: 'right',
-                    color: '#ff9838',
-                    textShadow: '0 0 8px rgba(255,115,0,0.75)',
-                    fontSize: 10.5,
-                    fontWeight: 700,
-                    lineHeight: 1.4
-                  }}
-                >
-                  {settings.watermark.showLocationName && <div>{effectiveGeo.locationLabel} ✎</div>}
-                  {settings.watermark.showDateTime && <div>{dt.dateStr} &nbsp;{dt.timeStr}</div>}
-                  {settings.watermark.showCoordinates && <div>{coordStr}</div>}
-                </div>
-              ) : (
-                <div
-                  className="glass-pill"
-                  style={{
-                    padding: '6px 10px',
-                    borderRadius: 12,
-                    fontSize: 10.5,
-                    lineHeight: 1.45
-                  }}
-                >
-                  {settings.watermark.showDeviceName && (
-                    <div
-                      style={{
-                        color: '#ffffff',
-                        fontWeight: 700,
-                        fontSize: 11,
-                        display: 'flex',
-                        alignItems: 'center',
-                        justifyContent: 'space-between',
-                        gap: 8,
-                        marginBottom: 1
-                      }}
-                    >
-                      <span style={{ display: 'inline-flex', alignItems: 'center', gap: 4 }}>
-                        <Camera size={11} color="#f5b82e" />
-                        <span>{settings.watermark.customDeviceName.trim() || 'iPhone 11 Pro Max'}</span>
+              <div className="glass-pill" style={{ padding: '6px 10px', borderRadius: 12, fontSize: 10.5, lineHeight: 1.42 }}>
+                {settings.watermark.showDeviceName && (
+                  <div style={{ color: '#fff', fontWeight: 700, fontSize: 11, display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8, marginBottom: 1 }}>
+                    <span style={{ display: 'inline-flex', alignItems: 'center', gap: 4 }}>
+                      <Camera size={11} color="#f5b82e" />
+                      <span>{settings.watermark.customDeviceName.trim() || 'iPhone 20 Pro Max'}</span>
+                    </span>
+                    <span style={{ display: 'inline-flex', alignItems: 'center', gap: 3, fontSize: 9.5, fontWeight: 600, color: '#6ee7b7' }}>
+                      <Pencil size={9} />
+                      Sửa
+                    </span>
+                  </div>
+                )}
+                {settings.watermark.showDateTime && (
+                  <div className="mono-num" style={{ color: '#f5b82e', fontWeight: 600, fontSize: 10, display: 'flex', alignItems: 'center', gap: 4 }}>
+                    <Clock size={10} />
+                    <span>{dt.full}</span>
+                  </div>
+                )}
+                {(settings.watermark.showLocationName || settings.watermark.showCoordinates) && (
+                  <div style={{ color: '#f8fafc', display: 'flex', flexDirection: 'column', gap: 1 }}>
+                    {settings.watermark.showLocationName && (
+                      <span style={{ display: 'inline-flex', alignItems: 'center', gap: 4, fontWeight: 500 }}>
+                        <MapPin size={10} color="#38bdf8" style={{ flexShrink: 0 }} />
+                        <span>{effectiveGeo.locationLabel}</span>
                       </span>
-                      <span
-                        style={{
-                          display: 'inline-flex',
-                          alignItems: 'center',
-                          gap: 3,
-                          fontSize: 9.5,
-                          fontWeight: 600,
-                          color: settings.watermark.useCustomStamp ? '#6ee7b7' : 'rgba(255,255,255,0.62)'
-                        }}
-                      >
-                        <Pencil size={9} />
-                        Tùy chỉnh
+                    )}
+                    {settings.watermark.showCoordinates && (
+                      <span className="mono-num" style={{ color: 'rgba(255,255,255,0.75)', fontSize: 9.8 }}>
+                        {coordStr}
                       </span>
-                    </div>
-                  )}
-                  {settings.watermark.showDateTime && (
-                    <div
-                      className="mono-num"
-                      style={{
-                        color: '#f5b82e',
-                        fontWeight: 600,
-                        fontSize: 10,
-                        display: 'flex',
-                        alignItems: 'center',
-                        gap: 4
-                      }}
-                    >
-                      <Clock size={10} />
-                      <span>{dt.full}</span>
-                    </div>
-                  )}
-                  {(settings.watermark.showLocationName || settings.watermark.showCoordinates) && (
-                    <div style={{ color: '#f8fafc', display: 'flex', flexDirection: 'column', gap: 1 }}>
-                      {settings.watermark.showLocationName && (
-                        <span style={{ display: 'inline-flex', alignItems: 'center', gap: 4, fontWeight: 500 }}>
-                          <MapPin size={10} color="#38bdf8" style={{ flexShrink: 0 }} />
-                          <span>{effectiveGeo.locationLabel}</span>
-                        </span>
-                      )}
-                      {settings.watermark.showCoordinates && (
-                        <span className="mono-num" style={{ color: 'rgba(255,255,255,0.74)', fontSize: 10 }}>
-                          {coordStr}
-                        </span>
-                      )}
-                    </div>
-                  )}
-                </div>
-              )}
+                    )}
+                  </div>
+                )}
+              </div>
             </div>
           </div>
         )}
 
-        {/* Shutter Flash Feedback */}
         {shutterFlash && (
-          <div
-            className="shutter-flash"
-            style={{ position: 'absolute', inset: 0, background: '#fff', pointerEvents: 'none', zIndex: 35 }}
-          />
+          <div className="shutter-flash" style={{ position: 'absolute', inset: 0, background: '#fff', pointerEvents: 'none', zIndex: 35 }} />
         )}
       </div>
 
       {/* ══════════════════════════════════════════════════
-          TIER 3: ONE-HAND CONTROL DECK (Thumb-Zone First)
+          TẦNG 3: BẢNG ĐIỀU KHIỂN 1 TAY (VÙNG NGÓN CÁI)
          ══════════════════════════════════════════════════ */}
-      <div
-        style={{
-          padding: '8px 10px 10px',
-          display: 'flex',
-          flexDirection: 'column',
-          gap: 7,
-          background: '#000',
-          flexShrink: 0
-        }}
-      >
-        {/* 1. LIVE BRAND COLOR SIMULATION PICKER (Fujifilm, Canon, Sony, Nikon, Film) */}
-        {showBrandDrawer && (
+      <div style={{ padding: '7px 10px 8px', display: 'flex', flexDirection: 'column', gap: 6, background: '#000', flexShrink: 0 }}>
+        {/* THANH ĐIỀU KHIỂN THEO CHẾ ĐỘ: XÓA PHÔNG BOKEH HOẶC 4 MÙA AI KIỂU VIVO */}
+        {mode === 'PORTRAIT' && (
+          <div style={{ background: 'rgba(18,18,22,0.94)', border: '1px solid rgba(255,255,255,0.1)', borderRadius: 14, padding: '6px 8px', display: 'flex', flexDirection: 'column', gap: 5 }}>
+            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(4, minmax(0, 1fr))', gap: 4 }}>
+              {BOKEH_STYLES.map((bs) => {
+                const active = bokehStyle === bs.id;
+                return (
+                  <button
+                    key={bs.id}
+                    onClick={() => {
+                      Haptics.dialTick(settings.hapticsEnabled);
+                      setBokehStyle(bs.id);
+                    }}
+                    style={{
+                      padding: '5px 3px',
+                      borderRadius: 9,
+                      border: active ? '1px solid #f5b82e' : '1px solid rgba(255,255,255,0.1)',
+                      background: active ? 'rgba(245,184,46,0.2)' : 'rgba(255,255,255,0.05)',
+                      color: active ? '#f5b82e' : '#e2e8f0',
+                      fontSize: 10,
+                      fontWeight: 700,
+                      whiteSpace: 'nowrap',
+                      cursor: 'pointer'
+                    }}
+                  >
+                    {bs.label}
+                  </button>
+                );
+              })}
+            </div>
+            <RulerDial
+              label="Khẩu độ xóa phông"
+              value={apertureF}
+              min={1.2}
+              max={8.0}
+              step={0.2}
+              displayValue={`f/${apertureF.toFixed(1)}`}
+              hapticsEnabled={settings.hapticsEnabled}
+              onChange={(v) => setApertureF(v)}
+              onDragStateChange={setIsDraggingControl}
+            />
+          </div>
+        )}
+
+        {mode === 'SEASONS' && (
+          <div style={{ background: 'rgba(18,18,22,0.94)', border: '1px solid rgba(255,255,255,0.1)', borderRadius: 14, padding: '7px 8px' }}>
+            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(5, minmax(0, 1fr))', gap: 4 }}>
+              {SEASON_OPTIONS.map((s) => {
+                const active = seasonEffect === s.id;
+                return (
+                  <button
+                    key={s.id}
+                    onClick={() => {
+                      Haptics.lensSwitch(settings.hapticsEnabled);
+                      setSeasonEffect(s.id);
+                      showToast(`${s.icon} ${s.label} • ${s.flowerNote}`);
+                    }}
+                    style={{
+                      padding: '6px 2px',
+                      borderRadius: 10,
+                      border: active ? '1px solid #f5b82e' : '1px solid rgba(255,255,255,0.1)',
+                      background: active ? 'rgba(245,184,46,0.2)' : 'rgba(255,255,255,0.05)',
+                      color: active ? '#f5b82e' : '#f1f5f9',
+                      fontSize: 10.2,
+                      fontWeight: 700,
+                      whiteSpace: 'nowrap',
+                      cursor: 'pointer'
+                    }}
+                  >
+                    {s.icon} {s.label.replace('Mùa ', '')}
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+        )}
+
+        {/* NGĂN CHỌN MÀU GIẢ LẬP HÃNG MÁY ẢNH (Tự nhiên | Fuji | Leica | Street | Canon | Sony | Nikon) */}
+        {showBrandDrawer && mode !== 'PORTRAIT' && mode !== 'SEASONS' && (
           <div
             className={`hud-fade ${isDraggingControl ? 'is-faded' : ''}`}
-            style={{
-              background: 'rgba(18, 18, 22, 0.92)',
-              border: '1px solid rgba(255,255,255,0.09)',
-              borderRadius: 16,
-              padding: '7px 8px'
-            }}
+            style={{ background: 'rgba(18,18,22,0.92)', border: '1px solid rgba(255,255,255,0.09)', borderRadius: 15, padding: '6px 7px' }}
           >
-            {/* Camera Brand Tabs: 6 cột vừa khít màn hình, không bao giờ bị cắt chữ */}
-            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(6, minmax(0, 1fr))', gap: 4, marginBottom: 6 }}>
+            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(7, minmax(0, 1fr))', gap: 3, marginBottom: 6 }}>
               {CAMERA_BRANDS.map((b) => {
                 const active = selectedBrand === b.id;
                 return (
@@ -1451,12 +1561,12 @@ export const CameraViewfinder: React.FC<CameraViewfinderProps> = ({
                       if (first) selectProfile(first);
                     }}
                     style={{
-                      padding: '5px 2px',
-                      borderRadius: 9,
-                      border: active ? '1px solid #f5b82e' : '1px solid rgba(255,255,255,0.1)',
+                      padding: '4px 1px',
+                      borderRadius: 8,
+                      border: active ? '1px solid #f5b82e' : '1px solid rgba(255,255,255,0.09)',
                       background: active ? 'rgba(245,184,46,0.2)' : 'rgba(255,255,255,0.04)',
                       color: active ? '#f5b82e' : 'rgba(255,255,255,0.78)',
-                      fontSize: 10.5,
+                      fontSize: 9.8,
                       fontWeight: 700,
                       whiteSpace: 'nowrap',
                       textAlign: 'center',
@@ -1469,8 +1579,7 @@ export const CameraViewfinder: React.FC<CameraViewfinderProps> = ({
               })}
             </div>
 
-            {/* Live Presets for Selected Brand */}
-            <div className="no-scrollbar" style={{ display: 'flex', gap: 6, overflowX: 'auto' }}>
+            <div className="no-scrollbar" style={{ display: 'flex', gap: 6, overflowX: 'auto', paddingRight: 8 }}>
               {brandProfiles.map((p) => {
                 const isSelected = p.id === profileId;
                 return (
@@ -1480,12 +1589,12 @@ export const CameraViewfinder: React.FC<CameraViewfinderProps> = ({
                     style={{
                       display: 'flex',
                       alignItems: 'center',
-                      gap: 6,
+                      gap: 5,
                       padding: '5px 9px 5px 6px',
                       borderRadius: 10,
                       border: isSelected ? '1px solid #f5b82e' : '1px solid rgba(255,255,255,0.1)',
                       background: isSelected ? 'rgba(245,184,46,0.14)' : 'rgba(255,255,255,0.04)',
-                      color: isSelected ? '#fff' : 'rgba(255,255,255,0.78)',
+                      color: isSelected ? '#fff' : 'rgba(255,255,255,0.8)',
                       fontSize: 11,
                       fontWeight: isSelected ? 700 : 500,
                       whiteSpace: 'nowrap',
@@ -1493,17 +1602,7 @@ export const CameraViewfinder: React.FC<CameraViewfinderProps> = ({
                       flexShrink: 0
                     }}
                   >
-                    <span
-                      style={{
-                        width: 16,
-                        height: 16,
-                        borderRadius: 6,
-                        background: p.previewGradient,
-                        border: '1px solid rgba(255,255,255,0.24)',
-                        display: 'inline-block',
-                        flexShrink: 0
-                      }}
-                    />
+                    <span style={{ width: 14, height: 14, borderRadius: 5, background: p.previewGradient, border: '1px solid rgba(255,255,255,0.24)', flexShrink: 0 }} />
                     <span>{p.shortName}</span>
                   </button>
                 );
@@ -1512,17 +1611,8 @@ export const CameraViewfinder: React.FC<CameraViewfinderProps> = ({
           </div>
         )}
 
-        {/* 2. LENS SELECTOR + PRO MANUAL TOGGLE + COLOR PICKER TOGGLE */}
-        <div
-          style={{
-            display: 'flex',
-            alignItems: 'center',
-            justifyContent: 'space-between',
-            padding: '0 4px',
-            flexDirection: settings.leftHanded ? 'row-reverse' : 'row'
-          }}
-        >
-          {/* Left Pill: Toggle Brand Color Simulation Drawer */}
+        {/* HÀNG TIÊU CỰ + MÀU PHIM + THỦ CÔNG */}
+        <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 4, padding: '0 2px', flexDirection: settings.leftHanded ? 'row-reverse' : 'row' }}>
           <button
             onClick={() => {
               Haptics.dialTick(settings.hapticsEnabled);
@@ -1530,34 +1620,26 @@ export const CameraViewfinder: React.FC<CameraViewfinderProps> = ({
             }}
             style={{
               height: 28,
-              padding: '0 9px',
+              padding: '0 8px',
               borderRadius: 99,
               border: showBrandDrawer ? '1px solid #f5b82e' : '1px solid rgba(255,255,255,0.14)',
               background: showBrandDrawer ? 'rgba(245,184,46,0.18)' : 'rgba(255,255,255,0.07)',
-              color: showBrandDrawer ? '#f5b82e' : 'rgba(255,255,255,0.8)',
+              color: showBrandDrawer ? '#f5b82e' : 'rgba(255,255,255,0.85)',
               display: 'flex',
               alignItems: 'center',
               gap: 4,
-              fontSize: 10.5,
+              fontSize: 10.2,
               fontWeight: 700,
+              whiteSpace: 'nowrap',
+              flexShrink: 0,
               cursor: 'pointer'
             }}
           >
-            <Palette size={12} />
+            <Palette size={11} />
             Màu phim
           </button>
 
-          {/* Center: Adaptive Lens Selector (0.5 | 1x | 2x | 5x) */}
-          <div
-            style={{
-              display: 'flex',
-              alignItems: 'center',
-              gap: 6,
-              background: 'rgba(255,255,255,0.07)',
-              padding: '3px 6px',
-              borderRadius: 99
-            }}
-          >
+          <div style={{ display: 'flex', alignItems: 'center', gap: 2, background: 'rgba(255,255,255,0.07)', padding: '2px 5px', borderRadius: 99, minWidth: 0 }}>
             {device.lenses.map((lens) => {
               const active = Math.abs(zoom - lens.zoom) < 0.12;
               return (
@@ -1565,47 +1647,29 @@ export const CameraViewfinder: React.FC<CameraViewfinderProps> = ({
                   key={lens.label}
                   onClick={() => {
                     Haptics.lensSwitch(settings.hapticsEnabled);
-                    setZoom(lens.zoom);
+                    if (active) setShowZoomWheel((v) => !v);
+                    else setZoom(lens.zoom);
                   }}
-                  onDoubleClick={() => setShowZoomWheel((v) => !v)}
+                  title="Chạm để đổi ống kính, chạm lần nữa để mở bánh xe zoom"
                   className="mono-num"
                   style={{
-                    width: active ? 36 : 28,
-                    height: 26,
+                    width: active ? 32 : 25,
+                    height: 24,
                     borderRadius: 99,
                     border: 'none',
                     background: active ? 'rgba(245,184,46,0.22)' : 'transparent',
                     color: active ? '#f5b82e' : 'rgba(255,255,255,0.75)',
-                    fontSize: active ? 11.5 : 10.5,
+                    fontSize: active ? 10.8 : 9.8,
                     fontWeight: 700,
-                    cursor: 'pointer',
-                    transition: 'all 150ms ease'
+                    cursor: 'pointer'
                   }}
                 >
                   {lens.label}
                 </button>
               );
             })}
-            <button
-              onClick={() => setShowZoomWheel((v) => !v)}
-              className="mono-num"
-              style={{
-                padding: '0 6px',
-                height: 24,
-                borderRadius: 99,
-                border: 'none',
-                background: showZoomWheel ? 'rgba(255,255,255,0.16)' : 'transparent',
-                color: 'rgba(255,255,255,0.6)',
-                fontSize: 9.5,
-                cursor: 'pointer'
-              }}
-              title="Bánh xe tiêu cự lẻ (35mm, 50mm, 85mm)"
-            >
-              {Math.round(24 * zoom)}mm
-            </button>
           </div>
 
-          {/* Right Pill: Collapsed Manual Pro Toggle (M) */}
           <button
             onClick={() => {
               Haptics.dialTick(settings.hapticsEnabled);
@@ -1613,24 +1677,26 @@ export const CameraViewfinder: React.FC<CameraViewfinderProps> = ({
             }}
             style={{
               height: 28,
-              padding: '0 9px',
+              padding: '0 8px',
               borderRadius: 99,
               border: manual.enabled ? '1px solid #f5b82e' : '1px solid rgba(255,255,255,0.14)',
               background: manual.enabled ? 'rgba(245,184,46,0.2)' : 'rgba(255,255,255,0.07)',
-              color: manual.enabled ? '#f5b82e' : 'rgba(255,255,255,0.8)',
+              color: manual.enabled ? '#f5b82e' : 'rgba(255,255,255,0.85)',
               display: 'flex',
               alignItems: 'center',
               gap: 4,
-              fontSize: 11,
-              fontWeight: 800,
+              fontSize: 10.2,
+              fontWeight: 700,
+              whiteSpace: 'nowrap',
+              flexShrink: 0,
               cursor: 'pointer'
             }}
           >
-            <Sliders size={11} />Thủ công
+            <Sliders size={11} />
+            Thủ công
           </button>
         </div>
 
-        {/* Optional Smooth Zoom Focal Wheel (24mm / 35mm / 50mm / 85mm / 120mm) */}
         {showZoomWheel && (
           <RulerDial
             label="Tiêu cự ống kính"
@@ -1645,17 +1711,9 @@ export const CameraViewfinder: React.FC<CameraViewfinderProps> = ({
           />
         )}
 
-        {/* 3. EXPANDED PRO MANUAL DIAL (Shutter | ISO | WB | EV | Peaking) */}
         {manual.enabled && (
-          <div
-            style={{
-              background: 'rgba(16,16,20,0.9)',
-              border: '1px solid rgba(255,255,255,0.1)',
-              borderRadius: 16,
-              padding: '6px 6px 4px'
-            }}
-          >
-            <div style={{ display: 'flex', gap: 5, justifyContent: 'space-between', marginBottom: 4 }}>
+          <div style={{ background: 'rgba(16,16,20,0.9)', border: '1px solid rgba(255,255,255,0.1)', borderRadius: 15, padding: '6px 6px 4px' }}>
+            <div style={{ display: 'flex', gap: 4, justifyContent: 'space-between', marginBottom: 4 }}>
               {(
                 [
                   { id: 'SHUTTER', label: `SS ${manual.shutterSpeed}` },
@@ -1666,19 +1724,16 @@ export const CameraViewfinder: React.FC<CameraViewfinderProps> = ({
               ).map((p) => (
                 <button
                   key={p.id}
-                  onClick={() => {
-                    Haptics.dialTick(settings.hapticsEnabled);
-                    setActiveManualParam(p.id);
-                  }}
+                  onClick={() => setActiveManualParam(p.id)}
                   className="mono-num"
                   style={{
                     flex: 1,
-                    padding: '5px 4px',
+                    padding: '5px 3px',
                     borderRadius: 9,
                     border: activeManualParam === p.id ? '1px solid #f5b82e' : '1px solid transparent',
                     background: activeManualParam === p.id ? 'rgba(245,184,46,0.18)' : 'rgba(255,255,255,0.05)',
                     color: activeManualParam === p.id ? '#f5b82e' : '#e2e8f0',
-                    fontSize: 10,
+                    fontSize: 9.8,
                     fontWeight: 700,
                     cursor: 'pointer'
                   }}
@@ -1687,122 +1742,53 @@ export const CameraViewfinder: React.FC<CameraViewfinderProps> = ({
                 </button>
               ))}
               <button
-                onClick={() => {
-                  Haptics.dialTick(settings.hapticsEnabled);
-                  setManual((m) => ({ ...m, focusPeaking: !m.focusPeaking }));
-                }}
+                onClick={() => setManual((m) => ({ ...m, focusPeaking: !m.focusPeaking }))}
                 style={{
                   padding: '5px 7px',
                   borderRadius: 9,
                   border: manual.focusPeaking ? '1px solid #f5b82e' : '1px solid rgba(255,255,255,0.1)',
                   background: manual.focusPeaking ? 'rgba(245,184,46,0.22)' : 'rgba(255,255,255,0.05)',
-                  color: manual.focusPeaking ? '#f5b82e' : 'rgba(255,255,255,0.68)',
+                  color: manual.focusPeaking ? '#f5b82e' : 'rgba(255,255,255,0.72)',
                   fontSize: 10,
                   fontWeight: 700,
                   cursor: 'pointer'
                 }}
-                title="Báo nét tay (Focus Peaking)"
               >
                 Báo nét
               </button>
             </div>
-
             {activeManualParam === 'SHUTTER' && (
-              <RulerDial
-                label="Tốc độ màn trập"
-                value={shutterIdx}
-                min={0}
-                max={SHUTTER_SPEEDS.length - 1}
-                step={1}
-                displayValue={manual.shutterSpeed}
-                hapticsEnabled={settings.hapticsEnabled}
-                onChange={(idx) => setManual((m) => ({ ...m, shutterSpeed: SHUTTER_SPEEDS[idx] || '1/125' }))}
-                onDragStateChange={setIsDraggingControl}
-              />
+              <RulerDial label="Tốc độ màn trập" value={shutterIdx} min={0} max={SHUTTER_SPEEDS.length - 1} step={1} displayValue={manual.shutterSpeed} hapticsEnabled={settings.hapticsEnabled} onChange={(idx) => setManual((m) => ({ ...m, shutterSpeed: SHUTTER_SPEEDS[idx] || '1/125' }))} onDragStateChange={setIsDraggingControl} />
             )}
             {activeManualParam === 'ISO' && (
-              <RulerDial
-                label="Độ nhạy sáng ISO"
-                value={isoIdx}
-                min={0}
-                max={ISO_VALUES.length - 1}
-                step={1}
-                displayValue={`ISO ${manual.iso}`}
-                hapticsEnabled={settings.hapticsEnabled}
-                onChange={(idx) => setManual((m) => ({ ...m, iso: ISO_VALUES[idx] || 100 }))}
-                onDragStateChange={setIsDraggingControl}
-              />
+              <RulerDial label="Độ nhạy sáng ISO" value={isoIdx} min={0} max={ISO_VALUES.length - 1} step={1} displayValue={`ISO ${manual.iso}`} hapticsEnabled={settings.hapticsEnabled} onChange={(idx) => setManual((m) => ({ ...m, iso: ISO_VALUES[idx] || 100 }))} onDragStateChange={setIsDraggingControl} />
             )}
             {activeManualParam === 'WB' && (
-              <RulerDial
-                label="Cân bằng trắng (WB)"
-                value={manual.whiteBalance}
-                min={2800}
-                max={8500}
-                step={100}
-                unit="K"
-                hapticsEnabled={settings.hapticsEnabled}
-                onChange={(wb) => setManual((m) => ({ ...m, whiteBalance: wb }))}
-                onDragStateChange={setIsDraggingControl}
-              />
+              <RulerDial label="Cân bằng trắng (WB)" value={manual.whiteBalance} min={2800} max={8500} step={100} unit="K" hapticsEnabled={settings.hapticsEnabled} onChange={(wb) => setManual((m) => ({ ...m, whiteBalance: wb }))} onDragStateChange={setIsDraggingControl} />
             )}
             {activeManualParam === 'EV' && (
-              <RulerDial
-                label="Bù trừ phơi sáng (EV)"
-                value={manual.ev}
-                min={-2.0}
-                max={2.0}
-                step={0.1}
-                displayValue={`${manual.ev >= 0 ? '+' : ''}${manual.ev.toFixed(1)} EV`}
-                hapticsEnabled={settings.hapticsEnabled}
-                onChange={(ev) => setManual((m) => ({ ...m, ev }))}
-                onDragStateChange={setIsDraggingControl}
-              />
+              <RulerDial label="Bù trừ phơi sáng (EV)" value={manual.ev} min={-2.0} max={2.0} step={0.1} displayValue={`${manual.ev >= 0 ? '+' : ''}${manual.ev.toFixed(1)} EV`} hapticsEnabled={settings.hapticsEnabled} onChange={(ev) => setManual((m) => ({ ...m, ev }))} onDragStateChange={setIsDraggingControl} />
             )}
           </div>
         )}
 
-        {/* 4. MAIN ACTION ROW (Thumbnail | Mechanical Shutter | Flip Camera) */}
-        <div
-          style={{
-            display: 'flex',
-            alignItems: 'center',
-            justifyContent: 'space-between',
-            padding: '4px 18px 2px',
-            flexDirection: settings.leftHanded ? 'row-reverse' : 'row'
-          }}
-        >
-          {/* Left: Latest Capture Thumbnail -> Tap for AI Studio, small badge for Smart Roll */}
-          <div style={{ position: 'relative', width: 52, height: 52 }}>
+        {/* HÀNG HÀNH ĐỘNG CHÍNH (Kho ảnh | Nút Chụp | Đảo Camera) */}
+        <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', padding: '2px 18px', flexDirection: settings.leftHanded ? 'row-reverse' : 'row' }}>
+          <div style={{ position: 'relative', width: 50, height: 50 }}>
             <button
               onClick={() => {
                 Haptics.dialTick(settings.hapticsEnabled);
                 if (latestItem && latestItem.kind === 'photo') onOpenEditor(latestItem);
                 else onOpenGallery();
               }}
-              style={{
-                width: 50,
-                height: 50,
-                borderRadius: 14,
-                padding: 0,
-                overflow: 'hidden',
-                border: '1.5px solid rgba(255,255,255,0.28)',
-                background: '#141418',
-                cursor: 'pointer',
-                display: 'grid',
-                placeItems: 'center'
-              }}
+              style={{ width: 48, height: 48, borderRadius: 13, padding: 0, overflow: 'hidden', border: '1.5px solid rgba(255,255,255,0.28)', background: '#141418', cursor: 'pointer', display: 'grid', placeItems: 'center' }}
               title={latestItem ? 'Chạm để mở Studio AI chỉnh ảnh' : 'Mở Thư viện thông minh'}
             >
               {latestItem ? (
                 latestItem.kind === 'video' ? (
                   <Video size={20} color="#f5b82e" />
                 ) : (
-                  <img
-                    src={latestItem.dataUrl}
-                    alt="Ảnh vừa chụp"
-                    style={{ width: '100%', height: '100%', objectFit: 'cover' }}
-                  />
+                  <img src={latestItem.dataUrl} alt="Ảnh vừa chụp" style={{ width: '100%', height: '100%', objectFit: 'cover' }} />
                 )
               ) : (
                 <Grid3X3 size={18} color="rgba(255,255,255,0.5)" />
@@ -1813,42 +1799,23 @@ export const CameraViewfinder: React.FC<CameraViewfinderProps> = ({
                 e.stopPropagation();
                 onOpenGallery();
               }}
-              style={{
-                position: 'absolute',
-                right: -4,
-                top: -5,
-                padding: '1px 5px',
-                borderRadius: 99,
-                border: '1px solid rgba(0,0,0,0.6)',
-                background: '#f5b82e',
-                color: '#000',
-                fontSize: 8.5,
-                fontWeight: 800,
-                cursor: 'pointer'
-              }}
+              style={{ position: 'absolute', right: -4, top: -5, padding: '1px 5px', borderRadius: 99, border: '1px solid rgba(0,0,0,0.6)', background: '#f5b82e', color: '#000', fontSize: 8.5, fontWeight: 800, cursor: 'pointer' }}
               title="Mở Thư viện thông minh"
             >
               KHO
             </button>
           </div>
 
-          {/* Center: Precision Mechanical Shutter Button */}
           <button
             onPointerDown={handleShutterDown}
             onPointerMove={handleShutterMove}
             onPointerUp={handleShutterUp}
             aria-label="Chụp ảnh / Quay video"
             style={{
-              width: 72,
-              height: 72,
+              width: 70,
+              height: 70,
               borderRadius: '50%',
-              border: `2.5px solid ${
-                isRecording || mode === 'VIDEO'
-                  ? '#ef4444'
-                  : mode === 'PRO RAW' || mode === 'LONG EXP'
-                    ? '#f5b82e'
-                    : '#ffffff'
-              }`,
+              border: `2.5px solid ${isRecording || mode === 'VIDEO' ? '#ef4444' : mode === 'SEASONS' || mode === 'PORTRAIT' ? '#f5b82e' : '#ffffff'}`,
               background: 'transparent',
               padding: 4,
               cursor: 'pointer',
@@ -1860,8 +1827,8 @@ export const CameraViewfinder: React.FC<CameraViewfinderProps> = ({
             <div
               className={isRecording ? 'pulse-ring' : ''}
               style={{
-                width: isRecording ? 28 : 58,
-                height: isRecording ? 28 : 58,
+                width: isRecording ? 26 : 56,
+                height: isRecording ? 26 : 56,
                 borderRadius: isRecording ? 8 : '50%',
                 background:
                   mode === 'VIDEO' || isRecording
@@ -1869,45 +1836,25 @@ export const CameraViewfinder: React.FC<CameraViewfinderProps> = ({
                     : mode === 'AI STUDIO'
                       ? 'linear-gradient(135deg, #f5b82e 0%, #fb923c 100%)'
                       : '#ffffff',
-                transition: 'all 160ms ease',
-                boxShadow: 'inset 0 0 0 1px rgba(0,0,0,0.2)'
+                transition: 'all 160ms ease'
               }}
             />
           </button>
 
-          {/* Right: Flip Front / Rear Camera */}
           <button
             onClick={() => {
               Haptics.lensSwitch(settings.hapticsEnabled);
               camera.flipCamera();
             }}
-            style={{
-              width: 48,
-              height: 48,
-              borderRadius: '50%',
-              border: '1px solid rgba(255,255,255,0.16)',
-              background: 'rgba(255,255,255,0.08)',
-              color: '#fff',
-              display: 'grid',
-              placeItems: 'center',
-              cursor: 'pointer'
-            }}
+            style={{ width: 46, height: 46, borderRadius: '50%', border: '1px solid rgba(255,255,255,0.16)', background: 'rgba(255,255,255,0.08)', color: '#fff', display: 'grid', placeItems: 'center', cursor: 'pointer' }}
             title="Đảo Camera trước / sau"
           >
-            <RefreshCw size={20} />
+            <RefreshCw size={19} />
           </button>
         </div>
 
-        {/* 5. BOTTOM MODE STRIP (5 cột đều nhau, chữ tiếng Việt chuẩn dễ đọc, không cắt chữ) */}
-        <div
-          style={{
-            display: 'grid',
-            gridTemplateColumns: 'repeat(5, minmax(0, 1fr))',
-            alignItems: 'center',
-            gap: 2,
-            padding: '2px 2px 2px'
-          }}
-        >
+        {/* DẢI 5 CHẾ ĐỘ DƯỚI CÙNG (Quay phim | Chụp ảnh | Xóa phông | 4 Mùa AI | Studio AI) */}
+        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(5, minmax(0, 1fr))', alignItems: 'center', gap: 2, padding: '2px 2px 0' }}>
           {MODES.map((m) => {
             const active = mode === m.id;
             return (
@@ -1920,10 +1867,10 @@ export const CameraViewfinder: React.FC<CameraViewfinderProps> = ({
                 style={{
                   background: 'transparent',
                   border: 'none',
-                  padding: '5px 2px 7px',
-                  fontSize: 11,
+                  padding: '4px 1px 7px',
+                  fontSize: 10.8,
                   fontWeight: active ? 700 : 500,
-                  color: active ? '#f5b82e' : 'rgba(255,255,255,0.58)',
+                  color: active ? '#f5b82e' : 'rgba(255,255,255,0.6)',
                   whiteSpace: 'nowrap',
                   textAlign: 'center',
                   cursor: 'pointer',
@@ -1932,18 +1879,7 @@ export const CameraViewfinder: React.FC<CameraViewfinderProps> = ({
               >
                 {m.label}
                 {active && (
-                  <span
-                    style={{
-                      position: 'absolute',
-                      bottom: 1,
-                      left: '50%',
-                      transform: 'translateX(-50%)',
-                      width: 4,
-                      height: 4,
-                      borderRadius: '50%',
-                      background: '#f5b82e'
-                    }}
-                  />
+                  <span style={{ position: 'absolute', bottom: 1, left: '50%', transform: 'translateX(-50%)', width: 4, height: 4, borderRadius: '50%', background: '#f5b82e' }} />
                 )}
               </button>
             );
@@ -1952,84 +1888,197 @@ export const CameraViewfinder: React.FC<CameraViewfinderProps> = ({
       </div>
 
       {/* ══════════════════════════════════════════════════
-          BẢNG CHỈNH SỬA NHANH VỊ TRÍ, ĐỊA ĐIỂM, TỌA ĐỘ & THỜI GIAN
+          BẢNG 1: HƯỚNG DẪN TẠO DÁNG (Đứng | Ngồi | Hoa | Cầu thang | Nhóm)
          ══════════════════════════════════════════════════ */}
-      {showStampSheet && (
-        <div
-          style={{
-            position: 'absolute',
-            inset: 0,
-            zIndex: 58,
-            background: 'rgba(0,0,0,0.65)',
-            backdropFilter: 'blur(6px)',
-            display: 'flex',
-            flexDirection: 'column',
-            justifyContent: 'flex-end'
-          }}
-          onClick={() => setShowStampSheet(false)}
-        >
-          <div
-            className="glass-sheet no-scrollbar"
-            style={{
-              borderTopLeftRadius: 24,
-              borderTopRightRadius: 24,
-              padding: '16px 18px 26px',
-              maxHeight: '84%',
-              overflowY: 'auto',
-              display: 'flex',
-              flexDirection: 'column',
-              gap: 11
-            }}
-            onClick={(e) => e.stopPropagation()}
-          >
-            <div style={{ width: 38, height: 4, borderRadius: 99, background: 'rgba(255,255,255,0.22)', margin: '0 auto 4px' }} />
-
+      {showPoseSheet && (
+        <div style={sheetBackdropStyle} onClick={() => setShowPoseSheet(false)}>
+          <div className="glass-sheet no-scrollbar" style={sheetBodyStyle} onClick={(e) => e.stopPropagation()}>
+            <div style={sheetHandleStyle} />
             <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
-              <div style={{ fontSize: 15, fontWeight: 700, display: 'flex', alignItems: 'center', gap: 6 }}>
-                <MapPin size={15} color="#f5b82e" />
-                Thiết bị, Vị trí, Tọa độ &amp; Thời gian
+              <div style={{ fontSize: 15, fontWeight: 700 }}>Hướng dẫn tạo dáng AI</div>
+              <div style={{ display: 'flex', gap: 6 }}>
+                {activePose && (
+                  <button
+                    onClick={() => {
+                      setActivePose(null);
+                      setShowPoseSheet(false);
+                    }}
+                    style={{ padding: '4px 10px', borderRadius: 99, border: 'none', background: 'rgba(239,68,68,0.2)', color: '#fca5a5', fontSize: 11, fontWeight: 700, cursor: 'pointer' }}
+                  >
+                    Tắt khung dáng
+                  </button>
+                )}
+                <button onClick={() => setShowPoseSheet(false)} style={closeCircleBtn}><X size={15} /></button>
               </div>
+            </div>
+
+            {/* 5 nhóm dáng chụp */}
+            <div className="no-scrollbar" style={{ display: 'flex', gap: 6, overflowX: 'auto' }}>
+              {POSE_CATEGORIES.map((cat) => (
+                <button
+                  key={cat.id}
+                  onClick={() => setActivePoseCat(cat.id)}
+                  style={{
+                    padding: '6px 11px',
+                    borderRadius: 99,
+                    border: activePoseCat === cat.id ? '1px solid #f5b82e' : '1px solid rgba(255,255,255,0.14)',
+                    background: activePoseCat === cat.id ? 'rgba(245,184,46,0.2)' : 'rgba(255,255,255,0.05)',
+                    color: activePoseCat === cat.id ? '#f5b82e' : '#e2e8f0',
+                    fontSize: 11.5,
+                    fontWeight: 700,
+                    whiteSpace: 'nowrap',
+                    cursor: 'pointer',
+                    flexShrink: 0
+                  }}
+                >
+                  {cat.icon} {cat.label}
+                </button>
+              ))}
+            </div>
+
+            <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+              {POSE_TEMPLATES.filter((p) => p.category === activePoseCat).map((pose) => {
+                const selected = activePose?.id === pose.id;
+                return (
+                  <button
+                    key={pose.id}
+                    onClick={() => {
+                      setActivePose(pose);
+                      setShowPoseSheet(false);
+                      Haptics.aiSuccess(settings.hapticsEnabled);
+                      showToast(`Tạo dáng: ${pose.title}`);
+                    }}
+                    style={{
+                      padding: '10px 12px',
+                      borderRadius: 13,
+                      border: selected ? '1px solid #f5b82e' : '1px solid rgba(255,255,255,0.12)',
+                      background: selected ? 'rgba(245,184,46,0.16)' : 'rgba(255,255,255,0.05)',
+                      textAlign: 'left',
+                      cursor: 'pointer'
+                    }}
+                  >
+                    <div style={{ fontSize: 12.5, fontWeight: 700, color: '#fef08a', marginBottom: 3 }}>{pose.title}</div>
+                    <div style={{ fontSize: 11, color: 'rgba(255,255,255,0.72)', lineHeight: 1.4 }}>{pose.tip}</div>
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* ══════════════════════════════════════════════════
+          BẢNG 2: ĐỔI NỀN (BACKGROUND) TRỰC TIẾP BẰNG GIỌNG NÓI / DÒNG LỆNH
+         ══════════════════════════════════════════════════ */}
+      {showBgSheet && (
+        <div style={sheetBackdropStyle} onClick={() => setShowBgSheet(false)}>
+          <div className="glass-sheet no-scrollbar" style={sheetBodyStyle} onClick={(e) => e.stopPropagation()}>
+            <div style={sheetHandleStyle} />
+            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
+              <div style={{ fontSize: 15, fontWeight: 700 }}>Đổi nền AI trực tiếp trên màn hình chụp</div>
+              <button onClick={() => setShowBgSheet(false)} style={closeCircleBtn}><X size={15} /></button>
+            </div>
+
+            {/* Nhập lệnh / Nói giọng tiếng Việt đổi nền hoặc đổi mùa */}
+            <div style={{ display: 'flex', alignItems: 'center', gap: 7 }}>
               <button
-                onClick={() => setShowStampSheet(false)}
+                onClick={toggleBgVoiceMic}
                 style={{
-                  width: 30,
-                  height: 30,
+                  width: 38,
+                  height: 38,
                   borderRadius: '50%',
                   border: 'none',
-                  background: 'rgba(255,255,255,0.1)',
+                  background: isBgListening ? '#ef4444' : 'linear-gradient(135deg, #38bdf8, #6366f1)',
                   color: '#fff',
                   display: 'grid',
                   placeItems: 'center',
+                  flexShrink: 0,
                   cursor: 'pointer'
                 }}
+                title="Bấm nói lệnh đổi nền tiếng Việt"
               >
-                <X size={15} />
+                {isBgListening ? <MicOff size={16} /> : <Mic size={16} />}
               </button>
+              <div style={{ flex: 1, display: 'flex', alignItems: 'center', background: 'rgba(255,255,255,0.07)', border: '1px solid rgba(255,255,255,0.14)', borderRadius: 99, padding: '2px 4px 2px 12px' }}>
+                <input
+                  type="text"
+                  value={bgCommandInput}
+                  onChange={(e) => setBgCommandInput(e.target.value)}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter') {
+                      applyVoiceOrTextCameraCommand(bgCommandInput);
+                      setShowBgSheet(false);
+                    }
+                  }}
+                  placeholder="Nói/gõ: Đổi nền bãi biển, phố Tokyo, mùa đông..."
+                  style={{ flex: 1, background: 'transparent', border: 'none', color: '#fff', fontSize: 11.5, outline: 'none' }}
+                />
+                <button
+                  onClick={() => {
+                    applyVoiceOrTextCameraCommand(bgCommandInput);
+                    setShowBgSheet(false);
+                  }}
+                  style={{ width: 28, height: 28, borderRadius: '50%', border: 'none', background: '#38bdf8', color: '#000', display: 'grid', placeItems: 'center', cursor: 'pointer' }}
+                >
+                  <Send size={12} />
+                </button>
+              </div>
             </div>
 
-            {/* Điều chỉnh tên Thiết bị chụp ảnh */}
+            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3, minmax(0, 1fr))', gap: 7 }}>
+              {BACKGROUND_OPTIONS.map((bg) => {
+                const active = liveBackground === bg.id;
+                return (
+                  <button
+                    key={bg.id}
+                    onClick={() => {
+                      setLiveBackground(bg.id);
+                      Haptics.lensSwitch(settings.hapticsEnabled);
+                      showToast(bg.id === 'none' ? 'Đã khôi phục nền gốc' : `Đổi nền AI: ${bg.label}`);
+                      setShowBgSheet(false);
+                    }}
+                    style={{
+                      padding: '9px 6px',
+                      borderRadius: 11,
+                      border: active ? '1px solid #38bdf8' : '1px solid rgba(255,255,255,0.12)',
+                      background: active ? 'rgba(56,189,248,0.2)' : 'rgba(255,255,255,0.05)',
+                      color: active ? '#bae6fd' : '#f1f5f9',
+                      fontSize: 11,
+                      fontWeight: 600,
+                      cursor: 'pointer'
+                    }}
+                  >
+                    {bg.icon} {bg.label}
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* ══════════════════════════════════════════════════
+          BẢNG 3: TÙY CHỈNH THIẾT BỊ, LOGO, DỰ ÁN, GHI CHÚ, VỊ TRÍ & THỜI GIAN
+         ══════════════════════════════════════════════════ */}
+      {showStampSheet && (
+        <div style={sheetBackdropStyle} onClick={() => setShowStampSheet(false)}>
+          <div className="glass-sheet no-scrollbar" style={sheetBodyStyle} onClick={(e) => e.stopPropagation()}>
+            <div style={sheetHandleStyle} />
+            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8 }}>
+              <div style={{ fontSize: 14.5, fontWeight: 700, display: 'flex', alignItems: 'center', gap: 6, minWidth: 0 }}>
+                <MapPin size={15} color="#f5b82e" style={{ flexShrink: 0 }} />
+                <span>Watermark, Thiết bị &amp; Vị trí</span>
+              </div>
+              <button onClick={() => setShowStampSheet(false)} style={{ ...closeCircleBtn, flexShrink: 0 }}><X size={15} /></button>
+            </div>
+
+            {/* 1. Thiết bị chụp ảnh (mặc định iPhone 20 Pro Max) */}
             <div>
               <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: 4 }}>
-                <span style={{ fontSize: 11.5, color: 'rgba(255,255,255,0.78)', fontWeight: 600 }}>
-                  Thiết bị chụp ảnh hiển thị
-                </span>
+                <span style={{ fontSize: 11.5, color: 'rgba(255,255,255,0.8)', fontWeight: 600 }}>Thiết bị chụp ảnh hiển thị</span>
                 <button
-                  onClick={() =>
-                    onUpdateWatermark({
-                      ...settings.watermark,
-                      showDeviceName: !settings.watermark.showDeviceName
-                    })
-                  }
-                  style={{
-                    padding: '2px 8px',
-                    borderRadius: 99,
-                    border: 'none',
-                    background: settings.watermark.showDeviceName ? 'rgba(245,184,46,0.22)' : 'rgba(255,255,255,0.1)',
-                    color: settings.watermark.showDeviceName ? '#f5b82e' : 'rgba(255,255,255,0.6)',
-                    fontSize: 10.5,
-                    fontWeight: 700,
-                    cursor: 'pointer'
-                  }}
+                  onClick={() => onUpdateWatermark({ ...settings.watermark, showDeviceName: !settings.watermark.showDeviceName })}
+                  style={smallToggleChip(settings.watermark.showDeviceName)}
                 >
                   {settings.watermark.showDeviceName ? 'Đang hiện' : 'Đang ẩn'}
                 </button>
@@ -2037,42 +2086,20 @@ export const CameraViewfinder: React.FC<CameraViewfinderProps> = ({
               <input
                 type="text"
                 value={settings.watermark.customDeviceName}
-                onChange={(e) =>
-                  onUpdateWatermark({ ...settings.watermark, customDeviceName: e.target.value })
-                }
-                placeholder="VD: iPhone 11 Pro Max, Fujifilm X100VI, Leica Q3..."
+                onChange={(e) => onUpdateWatermark({ ...settings.watermark, customDeviceName: e.target.value })}
+                placeholder="VD: iPhone 20 Pro Max, Leica Q3..."
                 style={stampInputStyle}
               />
               <div className="no-scrollbar" style={{ display: 'flex', gap: 5, overflowX: 'auto', marginTop: 6 }}>
-                {[
-                  'iPhone 11 Pro Max',
-                  'iPhone 16 Pro Max',
-                  'Fujifilm X100VI',
-                  'Canon EOS R5',
-                  'Sony A7 IV',
-                  'Nikon Z8',
-                  'Leica Q3'
-                ].map((devName) => (
+                {['iPhone 20 Pro Max', 'iPhone 16 Pro Max', 'Fujifilm X100VI', 'Leica Q3', 'Canon EOS R5', 'Sony A7 IV', 'Nikon Z8'].map((devName) => (
                   <button
                     key={devName}
-                    onClick={() =>
-                      onUpdateWatermark({
-                        ...settings.watermark,
-                        showDeviceName: true,
-                        customDeviceName: devName
-                      })
-                    }
+                    onClick={() => onUpdateWatermark({ ...settings.watermark, showDeviceName: true, customDeviceName: devName })}
                     style={{
                       padding: '4px 9px',
                       borderRadius: 99,
-                      border:
-                        settings.watermark.customDeviceName === devName
-                          ? '1px solid #f5b82e'
-                          : '1px solid rgba(255,255,255,0.14)',
-                      background:
-                        settings.watermark.customDeviceName === devName
-                          ? 'rgba(245,184,46,0.18)'
-                          : 'rgba(255,255,255,0.05)',
+                      border: settings.watermark.customDeviceName === devName ? '1px solid #f5b82e' : '1px solid rgba(255,255,255,0.14)',
+                      background: settings.watermark.customDeviceName === devName ? 'rgba(245,184,46,0.18)' : 'rgba(255,255,255,0.05)',
                       color: settings.watermark.customDeviceName === devName ? '#f5b82e' : '#e2e8f0',
                       fontSize: 10.5,
                       fontWeight: 600,
@@ -2087,20 +2114,100 @@ export const CameraViewfinder: React.FC<CameraViewfinderProps> = ({
               </div>
             </div>
 
-            {/* Chuyển nhanh Tự động GPS / Tùy chỉnh theo ý muốn */}
+            {/* 2. Chèn Logo, Tên dự án & Ghi chú lên ảnh và video */}
+            <div style={{ background: 'rgba(255,255,255,0.04)', border: '1px solid rgba(255,255,255,0.09)', borderRadius: 13, padding: 10, display: 'flex', flexDirection: 'column', gap: 8 }}>
+              <div style={{ fontSize: 11.5, fontWeight: 700, color: '#f5b82e' }}>
+                Watermark Thương hiệu (chèn lên cả ảnh &amp; video)
+              </div>
+
+              <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8 }}>
+                <label
+                  style={{
+                    flex: 1,
+                    display: 'inline-flex',
+                    alignItems: 'center',
+                    justifyContent: 'center',
+                    gap: 6,
+                    padding: '8px 10px',
+                    borderRadius: 10,
+                    border: '1px dashed rgba(245,184,46,0.45)',
+                    background: 'rgba(245,184,46,0.08)',
+                    color: '#fde68a',
+                    fontSize: 11.5,
+                    fontWeight: 600,
+                    cursor: 'pointer'
+                  }}
+                >
+                  <Upload size={13} />
+                  <span>{settings.watermark.logoDataUrl ? 'Đổi ảnh Logo' : 'Tải ảnh Logo (PNG/JPG)'}</span>
+                  <input type="file" accept="image/*" onChange={handleLogoUpload} style={{ display: 'none' }} />
+                </label>
+                {settings.watermark.logoDataUrl && (
+                  <button
+                    onClick={() => onUpdateWatermark({ ...settings.watermark, showLogo: !settings.watermark.showLogo })}
+                    style={smallToggleChip(settings.watermark.showLogo)}
+                  >
+                    {settings.watermark.showLogo ? 'Hiện Logo' : 'Ẩn Logo'}
+                  </button>
+                )}
+              </div>
+
+              <div style={{ display: 'flex', gap: 6, alignItems: 'center' }}>
+                <input
+                  type="text"
+                  value={settings.watermark.projectName}
+                  onChange={(e) =>
+                    onUpdateWatermark({
+                      ...settings.watermark,
+                      projectName: e.target.value,
+                      showProjectName: e.target.value.trim().length > 0
+                    })
+                  }
+                  placeholder="Tên dự án (VD: Lookbook Xuân 2027)"
+                  style={{ ...stampInputStyle, flex: 1 }}
+                />
+                <button
+                  onClick={() => onUpdateWatermark({ ...settings.watermark, showProjectName: !settings.watermark.showProjectName })}
+                  style={smallToggleChip(settings.watermark.showProjectName)}
+                >
+                  {settings.watermark.showProjectName ? 'Hiện' : 'Ẩn'}
+                </button>
+              </div>
+
+              <div style={{ display: 'flex', gap: 6, alignItems: 'center' }}>
+                <input
+                  type="text"
+                  value={settings.watermark.customNote}
+                  onChange={(e) =>
+                    onUpdateWatermark({
+                      ...settings.watermark,
+                      customNote: e.target.value,
+                      showNote: e.target.value.trim().length > 0
+                    })
+                  }
+                  placeholder="Ghi chú trực tiếp (VD: © Studio LTD • Không sao chép)"
+                  style={{ ...stampInputStyle, flex: 1 }}
+                />
+                <button
+                  onClick={() => onUpdateWatermark({ ...settings.watermark, showNote: !settings.watermark.showNote })}
+                  style={smallToggleChip(settings.watermark.showNote)}
+                >
+                  {settings.watermark.showNote ? 'Hiện' : 'Ẩn'}
+                </button>
+              </div>
+            </div>
+
+            {/* 3. Vị trí, Tọa độ & Thời gian */}
             <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 7 }}>
               <button
-                onClick={() => {
-                  onUpdateWatermark({ ...settings.watermark, useCustomStamp: false });
-                  Haptics.dialTick(settings.hapticsEnabled);
-                }}
+                onClick={() => onUpdateWatermark({ ...settings.watermark, useCustomStamp: false })}
                 style={{
-                  padding: '9px 8px',
+                  padding: '8px',
                   borderRadius: 11,
                   border: !settings.watermark.useCustomStamp ? '1px solid #34d399' : '1px solid rgba(255,255,255,0.12)',
                   background: !settings.watermark.useCustomStamp ? 'rgba(52,211,153,0.16)' : 'rgba(255,255,255,0.04)',
                   color: !settings.watermark.useCustomStamp ? '#6ee7b7' : '#e2e8f0',
-                  fontSize: 12,
+                  fontSize: 11.5,
                   fontWeight: 700,
                   cursor: 'pointer'
                 }}
@@ -2108,209 +2215,75 @@ export const CameraViewfinder: React.FC<CameraViewfinderProps> = ({
                 Tự động GPS &amp; Giờ máy
               </button>
               <button
-                onClick={() => {
+                onClick={() =>
                   onUpdateWatermark({
                     ...settings.watermark,
                     useCustomStamp: true,
                     customLocationName: settings.watermark.customLocationName || geo.locationLabel,
-                    customLatitude:
-                      settings.watermark.customLatitude ||
-                      (geo.latitude !== null ? geo.latitude.toFixed(5) : '21.02851'),
-                    customLongitude:
-                      settings.watermark.customLongitude ||
-                      (geo.longitude !== null ? geo.longitude.toFixed(5) : '105.85417'),
+                    customLatitude: settings.watermark.customLatitude || (geo.latitude !== null ? geo.latitude.toFixed(5) : '21.02851'),
+                    customLongitude: settings.watermark.customLongitude || (geo.longitude !== null ? geo.longitude.toFixed(5) : '105.85417'),
                     customDateTime: settings.watermark.customDateTime || toDateTimeLocalString(new Date())
-                  });
-                  Haptics.dialTick(settings.hapticsEnabled);
-                }}
+                  })
+                }
                 style={{
-                  padding: '9px 8px',
+                  padding: '8px',
                   borderRadius: 11,
                   border: settings.watermark.useCustomStamp ? '1px solid #f5b82e' : '1px solid rgba(255,255,255,0.12)',
                   background: settings.watermark.useCustomStamp ? 'rgba(245,184,46,0.18)' : 'rgba(255,255,255,0.04)',
                   color: settings.watermark.useCustomStamp ? '#f5b82e' : '#e2e8f0',
-                  fontSize: 12,
+                  fontSize: 11.5,
                   fontWeight: 700,
                   cursor: 'pointer'
                 }}
               >
-                Tùy chỉnh theo ý muốn
+                Tùy chỉnh Vị trí &amp; Giờ
               </button>
             </div>
 
             {settings.watermark.useCustomStamp && (
               <>
-                <div>
-                  <div style={{ fontSize: 11.5, color: 'rgba(255,255,255,0.72)', marginBottom: 4, fontWeight: 600 }}>
-                    Tên địa điểm / Vị trí hiển thị
-                  </div>
-                  <input
-                    type="text"
-                    value={settings.watermark.customLocationName}
-                    onChange={(e) =>
-                      onUpdateWatermark({ ...settings.watermark, customLocationName: e.target.value })
-                    }
-                    placeholder="VD: Hồ Hoàn Kiếm, Hà Nội"
-                    style={stampInputStyle}
-                  />
+                <input
+                  type="text"
+                  value={settings.watermark.customLocationName}
+                  onChange={(e) => onUpdateWatermark({ ...settings.watermark, customLocationName: e.target.value })}
+                  placeholder="Tên địa điểm (VD: Hồ Hoàn Kiếm, Hà Nội)"
+                  style={stampInputStyle}
+                />
+                <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 7 }}>
+                  <input type="text" inputMode="decimal" value={settings.watermark.customLatitude} onChange={(e) => onUpdateWatermark({ ...settings.watermark, customLatitude: e.target.value })} placeholder="Vĩ độ (21.02851)" className="mono-num" style={stampInputStyle} />
+                  <input type="text" inputMode="decimal" value={settings.watermark.customLongitude} onChange={(e) => onUpdateWatermark({ ...settings.watermark, customLongitude: e.target.value })} placeholder="Kinh độ (105.85417)" className="mono-num" style={stampInputStyle} />
                 </div>
-
-                <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 8 }}>
-                  <div>
-                    <div style={{ fontSize: 11.5, color: 'rgba(255,255,255,0.72)', marginBottom: 4, fontWeight: 600 }}>
-                      Vĩ độ (Latitude)
-                    </div>
-                    <input
-                      type="text"
-                      inputMode="decimal"
-                      value={settings.watermark.customLatitude}
-                      onChange={(e) =>
-                        onUpdateWatermark({ ...settings.watermark, customLatitude: e.target.value })
-                      }
-                      placeholder="21.02851"
-                      className="mono-num"
-                      style={stampInputStyle}
-                    />
-                  </div>
-                  <div>
-                    <div style={{ fontSize: 11.5, color: 'rgba(255,255,255,0.72)', marginBottom: 4, fontWeight: 600 }}>
-                      Kinh độ (Longitude)
-                    </div>
-                    <input
-                      type="text"
-                      inputMode="decimal"
-                      value={settings.watermark.customLongitude}
-                      onChange={(e) =>
-                        onUpdateWatermark({ ...settings.watermark, customLongitude: e.target.value })
-                      }
-                      placeholder="105.85417"
-                      className="mono-num"
-                      style={stampInputStyle}
-                    />
-                  </div>
-                </div>
-
-                <div>
-                  <div style={{ fontSize: 11.5, color: 'rgba(255,255,255,0.72)', marginBottom: 4, fontWeight: 600 }}>
-                    Ngày &amp; Giờ chụp tùy chọn
-                  </div>
-                  <input
-                    type="datetime-local"
-                    value={settings.watermark.customDateTime}
-                    onChange={(e) =>
-                      onUpdateWatermark({ ...settings.watermark, customDateTime: e.target.value })
-                    }
-                    style={{ ...stampInputStyle, colorScheme: 'dark' }}
-                  />
-                </div>
-
-                {/* Gợi ý nhanh các địa danh phổ biến */}
-                <div>
-                  <div style={{ fontSize: 11, color: 'rgba(255,255,255,0.55)', marginBottom: 5 }}>
-                    Điền nhanh địa điểm mẫu:
-                  </div>
-                  <div className="no-scrollbar" style={{ display: 'flex', gap: 6, overflowX: 'auto' }}>
-                    {[
-                      { label: 'Lấy GPS thật', name: geo.locationLabel, lat: geo.latitude?.toFixed(5) || '20.85148', lng: geo.longitude?.toFixed(5) || '106.68653' },
-                      { label: 'Hà Nội', name: 'Hồ Hoàn Kiếm, Hà Nội', lat: '21.02851', lng: '105.85417' },
-                      { label: 'Hải Phòng', name: 'Nhà hát lớn, Hải Phòng', lat: '20.85610', lng: '106.68220' },
-                      { label: 'Đà Nẵng', name: 'Cầu Rồng, Đà Nẵng', lat: '16.06110', lng: '108.22740' },
-                      { label: 'TP.HCM', name: 'Quận 1, TP. Hồ Chí Minh', lat: '10.77689', lng: '106.70090' },
-                      { label: 'Đà Lạt', name: 'Hồ Xuân Hương, Đà Lạt', lat: '11.94042', lng: '108.45831' }
-                    ].map((loc) => (
-                      <button
-                        key={loc.label}
-                        onClick={() =>
-                          onUpdateWatermark({
-                            ...settings.watermark,
-                            useCustomStamp: true,
-                            customLocationName: loc.name,
-                            customLatitude: loc.lat,
-                            customLongitude: loc.lng
-                          })
-                        }
-                        style={{
-                          padding: '5px 10px',
-                          borderRadius: 99,
-                          border: '1px solid rgba(255,255,255,0.14)',
-                          background: 'rgba(255,255,255,0.06)',
-                          color: '#e2e8f0',
-                          fontSize: 11,
-                          fontWeight: 600,
-                          whiteSpace: 'nowrap',
-                          cursor: 'pointer',
-                          flexShrink: 0
-                        }}
-                      >
-                        {loc.label}
-                      </button>
-                    ))}
-                  </div>
-                </div>
+                <input type="datetime-local" value={settings.watermark.customDateTime} onChange={(e) => onUpdateWatermark({ ...settings.watermark, customDateTime: e.target.value })} style={{ ...stampInputStyle, colorScheme: 'dark' }} />
               </>
             )}
 
             <button
               onClick={() => {
                 setShowStampSheet(false);
-                showToast(
-                  settings.watermark.useCustomStamp
-                    ? 'Đã áp dụng Vị trí & Thời gian tùy chỉnh'
-                    : 'Đang dùng GPS & Giờ thực tế'
-                );
+                showToast('Đã cập nhật Watermark & Thông tin chụp');
               }}
-              style={{
-                marginTop: 2,
-                padding: '10px',
-                borderRadius: 12,
-                border: 'none',
-                background: '#f5b82e',
-                color: '#000',
-                fontSize: 13,
-                fontWeight: 800,
-                cursor: 'pointer'
-              }}
+              style={{ padding: '10px', borderRadius: 12, border: 'none', background: '#f5b82e', color: '#000', fontSize: 13, fontWeight: 800, cursor: 'pointer' }}
             >
-              Xong &amp; Hiển thị trên khung ảnh
+              Xong &amp; Hiển thị lên khung ảnh
             </button>
           </div>
         </div>
       )}
 
       {/* ══════════════════════════════════════════════════
-          THUMB-ZONE FORMAT & NATURAL LOOK BOTTOM SHEET
+          BẢNG 4: ĐỊNH DẠNG (TÍCH HỢP ẢNH RAW & PHƠI SÁNG DÀI AI)
          ══════════════════════════════════════════════════ */}
       {showFormatSheet && (
-        <div
-          style={{
-            position: 'absolute',
-            inset: 0,
-            zIndex: 55,
-            background: 'rgba(0,0,0,0.58)',
-            display: 'flex',
-            flexDirection: 'column',
-            justifyContent: 'flex-end'
-          }}
-          onClick={() => setShowFormatSheet(false)}
-        >
-          <div
-            className="glass-sheet"
-            style={{
-              borderTopLeftRadius: 24,
-              borderTopRightRadius: 24,
-              padding: '16px 18px 26px'
-            }}
-            onClick={(e) => e.stopPropagation()}
-          >
-            <div style={{ width: 38, height: 4, borderRadius: 99, background: 'rgba(255,255,255,0.2)', margin: '0 auto 14px' }} />
-            <div style={{ fontSize: 14, fontWeight: 700, marginBottom: 12 }}>
-              Định dạng & Tỷ lệ khung hình (Vùng ngón cái)
+        <div style={sheetBackdropStyle} onClick={() => setShowFormatSheet(false)}>
+          <div className="glass-sheet" style={sheetBodyStyle} onClick={(e) => e.stopPropagation()}>
+            <div style={sheetHandleStyle} />
+            <div style={{ fontSize: 14.5, fontWeight: 700 }}>
+              Định dạng chụp (Ảnh RAW, Phơi sáng) &amp; Tỷ lệ
             </div>
 
-            <div style={{ fontSize: 11, color: 'rgba(255,255,255,0.55)', marginBottom: 6 }}>Định dạng ảnh / video</div>
-            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(2, 1fr)', gap: 7, marginBottom: 14 }}>
+            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(2, 1fr)', gap: 7 }}>
               {(
-                ['HEIF 12MP', 'ProRAW 48MP', 'RAW 12MP', 'Apple Log 4K60'] as CaptureFormat[]
+                ['HEIF 12MP', 'ProRAW 48MP', 'RAW 12MP', 'Phơi sáng dài AI', 'Apple Log 4K60'] as CaptureFormat[]
               ).map((f) => {
                 const disabled =
                   (f === 'ProRAW 48MP' && !device.supportsProRAW48MP) ||
@@ -2325,7 +2298,7 @@ export const CameraViewfinder: React.FC<CameraViewfinderProps> = ({
                       Haptics.dialTick(settings.hapticsEnabled);
                     }}
                     style={{
-                      padding: '10px 10px',
+                      padding: '10px',
                       borderRadius: 12,
                       border: active ? '1px solid #f5b82e' : '1px solid rgba(255,255,255,0.12)',
                       background: active ? 'rgba(245,184,46,0.18)' : 'rgba(255,255,255,0.04)',
@@ -2345,8 +2318,8 @@ export const CameraViewfinder: React.FC<CameraViewfinderProps> = ({
               })}
             </div>
 
-            <div style={{ fontSize: 11, color: 'rgba(255,255,255,0.55)', marginBottom: 6 }}>Tỷ lệ khung hình</div>
-            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3, 1fr)', gap: 7, marginBottom: 14 }}>
+            <div style={{ fontSize: 11.5, color: 'rgba(255,255,255,0.6)' }}>Tỷ lệ khung hình</div>
+            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3, 1fr)', gap: 7 }}>
               {(['3:4', '16:9', '1:1'] as AspectRatio[]).map((ar) => (
                 <button
                   key={ar}
@@ -2389,8 +2362,8 @@ export const CameraViewfinder: React.FC<CameraViewfinderProps> = ({
                 <div style={{ fontSize: 12.5, fontWeight: 700, color: manual.naturalLook ? '#f5b82e' : '#fff' }}>
                   Chế độ Ảnh tự nhiên (Vượt mặt Smart HDR)
                 </div>
-                <div style={{ fontSize: 10.5, color: 'rgba(255,255,255,0.6)' }}>
-                  Tắt làm nét quá đà, giữ hạt phim & màu tự nhiên
+                <div style={{ fontSize: 10.5, color: 'rgba(255,255,255,0.62)' }}>
+                  Tắt làm nét quá đà, giữ hạt phim &amp; màu tự nhiên
                 </div>
               </div>
               <span style={{ fontSize: 11, fontWeight: 800, color: manual.naturalLook ? '#f5b82e' : 'rgba(255,255,255,0.45)' }}>
@@ -2404,6 +2377,15 @@ export const CameraViewfinder: React.FC<CameraViewfinderProps> = ({
   );
 };
 
+interface SpeechRecognitionLike {
+  lang: string;
+  interimResults: boolean;
+  onresult: ((e: { results: { [i: number]: { [j: number]: { transcript: string } } } }) => void) | null;
+  onerror: (() => void) | null;
+  onend: (() => void) | null;
+  start: () => void;
+}
+
 const topBtnStyle: React.CSSProperties = {
   width: 30,
   height: 30,
@@ -2414,6 +2396,19 @@ const topBtnStyle: React.CSSProperties = {
   cursor: 'pointer'
 };
 
+const miniFeaturePill: React.CSSProperties = {
+  padding: '4px 8px',
+  borderRadius: 99,
+  border: '1px solid rgba(255,255,255,0.16)',
+  display: 'inline-flex',
+  alignItems: 'center',
+  gap: 4,
+  fontSize: 10,
+  fontWeight: 700,
+  whiteSpace: 'nowrap',
+  cursor: 'pointer'
+};
+
 const stampInputStyle: React.CSSProperties = {
   width: '100%',
   padding: '9px 11px',
@@ -2421,6 +2416,61 @@ const stampInputStyle: React.CSSProperties = {
   border: '1px solid rgba(255,255,255,0.16)',
   background: 'rgba(0,0,0,0.55)',
   color: '#fff',
-  fontSize: 12.5,
+  fontSize: 12,
   outline: 'none'
 };
+
+const sheetBackdropStyle: React.CSSProperties = {
+  position: 'absolute',
+  inset: 0,
+  zIndex: 58,
+  background: 'rgba(0,0,0,0.65)',
+  backdropFilter: 'blur(6px)',
+  display: 'flex',
+  flexDirection: 'column',
+  justifyContent: 'flex-end'
+};
+
+const sheetBodyStyle: React.CSSProperties = {
+  borderTopLeftRadius: 24,
+  borderTopRightRadius: 24,
+  padding: '14px 16px 24px',
+  maxHeight: '85%',
+  overflowY: 'auto',
+  display: 'flex',
+  flexDirection: 'column',
+  gap: 10
+};
+
+const sheetHandleStyle: React.CSSProperties = {
+  width: 38,
+  height: 4,
+  borderRadius: 99,
+  background: 'rgba(255,255,255,0.22)',
+  margin: '0 auto 2px'
+};
+
+const closeCircleBtn: React.CSSProperties = {
+  width: 30,
+  height: 30,
+  borderRadius: '50%',
+  border: 'none',
+  background: 'rgba(255,255,255,0.1)',
+  color: '#fff',
+  display: 'grid',
+  placeItems: 'center',
+  cursor: 'pointer'
+};
+
+const smallToggleChip = (active: boolean): React.CSSProperties => ({
+  padding: '4px 9px',
+  borderRadius: 99,
+  border: 'none',
+  background: active ? 'rgba(245,184,46,0.22)' : 'rgba(255,255,255,0.1)',
+  color: active ? '#f5b82e' : 'rgba(255,255,255,0.6)',
+  fontSize: 10.5,
+  fontWeight: 700,
+  whiteSpace: 'nowrap',
+  cursor: 'pointer',
+  flexShrink: 0
+});

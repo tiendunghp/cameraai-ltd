@@ -13,8 +13,18 @@ struct CameraViewfinderView: View {
     @StateObject private var compAI = AICompositionEngine()
 
     @State private var selectedMode: CameraMode = .photo
+    @State private var captureFormat: CaptureFormatOption = .heif
     @State private var aspectRatio: AspectRatioOption = .fourThree
     @State private var selectedBrand: CameraBrand = .fujifilm
+    @State private var activeSeason: SeasonEffectOption = .none
+    @State private var bokehStyle: BokehStyleOption = .rainbow
+    @State private var bokehAperture: Double = 1.8
+    @State private var showPoseGuide = false
+    @State private var poseCategory: PoseGuideCategory = .standing
+    @State private var activeBackgroundLabel: String = ""
+    @State private var showBackgroundSheet = false
+    @State private var backgroundPromptText: String = ""
+    @StateObject private var bgVoice = VoiceToEditManager()
     @State private var showBrandDrawer = true
     @State private var showManualBar = false
     @State private var showFormatSheet = false
@@ -43,7 +53,7 @@ struct CameraViewfinderView: View {
                     showFormatSheet = true
                 } label: {
                     HStack(spacing: 4) {
-                        Text(selectedMode == .proRaw && device.supportsProRAW48MP ? "ProRAW 48MP" : selectedMode == .video ? "4K60" : "HEIF 12MP")
+                        Text(selectedMode == .video ? "4K60" : captureFormat.rawValue)
                             .foregroundColor(amber)
                         Text("• \(aspectRatio.rawValue)")
                             .foregroundColor(.white.opacity(0.8))
@@ -90,11 +100,11 @@ struct CameraViewfinderView: View {
                         camera.tracker.isEnabled.toggle()
                         if !camera.tracker.isEnabled { camera.tracker.reset() }
                         HapticsManager.shared.lensSwitch(enabled: app.hapticsEnabled)
-                        showToast(camera.tracker.isEnabled ? "Tracking AI: BẬT (chạm chủ thể để khóa)" : "Tracking AI: TẮT")
+                        showToast(camera.tracker.isEnabled ? "Bám mắt Eye-AF: BẬT (tự bám mắt khi di chuyển)" : "Bám mắt Eye-AF: TẮT")
                     } label: {
                         HStack(spacing: 3) {
-                            Image(systemName: "viewfinder")
-                            Text("AI Track")
+                            Image(systemName: "eye.fill")
+                            Text("Bám mắt")
                         }
                         .font(.system(size: 10, weight: .bold))
                         .foregroundColor(camera.tracker.isEnabled ? .green : .white)
@@ -227,29 +237,75 @@ struct CameraViewfinderView: View {
 
                         // Top active simulation pill + AI Composition Guide + Long Exposure Progress
                         VStack {
-                            HStack {
-                                HStack(spacing: 6) {
+                            HStack(spacing: 6) {
+                                HStack(spacing: 5) {
                                     Circle().fill(amber).frame(width: 7, height: 7)
-                                    Text("\(camera.selectedProfile.brand.rawValue) • \(camera.selectedProfile.name)")
-                                        .font(.system(size: 11, weight: .bold))
+                                    Text("\(camera.selectedProfile.brand.rawValue) • \(camera.selectedProfile.shortName)")
+                                        .font(.system(size: 10.5, weight: .bold))
+                                        .lineLimit(1)
                                 }
-                                .padding(.horizontal, 10)
+                                .padding(.horizontal, 9)
                                 .padding(.vertical, 5)
                                 .background(.ultraThinMaterial, in: Capsule())
 
                                 Spacer()
 
-                                if camera.focusPeakingEnabled {
-                                    Text("PEAKING")
-                                        .font(.system(size: 9.5, weight: .heavy, design: .monospaced))
-                                        .foregroundColor(.black)
-                                        .padding(.horizontal, 7)
-                                        .padding(.vertical, 4)
-                                        .background(amber, in: Capsule())
+                                Button {
+                                    showPoseGuide.toggle()
+                                    HapticsManager.shared.dialTick(enabled: app.hapticsEnabled)
+                                } label: {
+                                    Text("Tạo dáng")
+                                        .font(.system(size: 10, weight: .bold))
+                                        .foregroundColor(showPoseGuide ? .black : .white)
+                                        .padding(.horizontal, 8)
+                                        .padding(.vertical, 5)
+                                        .background(showPoseGuide ? amber : Color.black.opacity(0.45), in: Capsule())
+                                }
+
+                                Button {
+                                    showBackgroundSheet = true
+                                    HapticsManager.shared.dialTick(enabled: app.hapticsEnabled)
+                                } label: {
+                                    Text(activeBackgroundLabel.isEmpty ? "Đổi nền AI" : "Nền: \(activeBackgroundLabel)")
+                                        .font(.system(size: 10, weight: .bold))
+                                        .lineLimit(1)
+                                        .foregroundColor(activeBackgroundLabel.isEmpty ? .white : .black)
+                                        .padding(.horizontal, 8)
+                                        .padding(.vertical, 5)
+                                        .background(activeBackgroundLabel.isEmpty ? Color.black.opacity(0.45) : Color.cyan, in: Capsule())
                                 }
                             }
 
-                            if app.aiCompositionEnabled && !isDraggingDial {
+                            if showPoseGuide {
+                                VStack(spacing: 5) {
+                                    ScrollView(.horizontal, showsIndicators: false) {
+                                        HStack(spacing: 5) {
+                                            ForEach(PoseGuideCategory.allCases) { cat in
+                                                Button {
+                                                    poseCategory = cat
+                                                    HapticsManager.shared.dialTick(enabled: app.hapticsEnabled)
+                                                } label: {
+                                                    Text(cat.rawValue)
+                                                        .font(.system(size: 9.5, weight: .bold))
+                                                        .padding(.horizontal, 8)
+                                                        .padding(.vertical, 4)
+                                                        .background(poseCategory == cat ? amber : Color.black.opacity(0.55), in: Capsule())
+                                                        .foregroundColor(poseCategory == cat ? .black : .white)
+                                                }
+                                            }
+                                        }
+                                    }
+                                    Text(poseCategory.tip)
+                                        .font(.system(size: 10, weight: .medium))
+                                        .foregroundColor(.white)
+                                        .multilineTextAlignment(.center)
+                                        .padding(.horizontal, 10)
+                                        .padding(.vertical, 4)
+                                        .background(Color.black.opacity(0.55), in: Capsule())
+                                }
+                            }
+
+                            if app.aiCompositionEnabled && !isDraggingDial && !showPoseGuide {
                                 Text(compAI.suggestion)
                                     .font(.system(size: 10, weight: .semibold))
                                     .foregroundColor(compAI.isLevel ? .green : amber)
@@ -290,18 +346,28 @@ struct CameraViewfinderView: View {
                                         showStampSheet = true
                                     } label: {
                                         VStack(alignment: .leading, spacing: 2) {
+                                            if app.watermark.showProjectName && !app.watermark.projectName.trimmingCharacters(in: .whitespaces).isEmpty {
+                                                Text("✦ \(app.watermark.projectName)")
+                                                    .font(.system(size: 10, weight: .heavy))
+                                                    .foregroundColor(amber)
+                                            }
                                             if app.watermark.showDeviceName {
                                                 HStack(spacing: 4) {
                                                     Image(systemName: "camera.fill")
                                                         .font(.system(size: 9))
                                                         .foregroundColor(amber)
-                                                    Text(app.watermark.customDeviceName.isEmpty ? "iPhone" : app.watermark.customDeviceName)
+                                                    Text(app.watermark.customDeviceName.isEmpty ? "iPhone 20 Pro Max" : app.watermark.customDeviceName)
                                                         .font(.system(size: 10.5, weight: .bold))
                                                         .foregroundColor(.white)
                                                     Image(systemName: "pencil")
                                                         .font(.system(size: 8.5))
                                                         .foregroundColor(.white.opacity(0.6))
                                                 }
+                                            }
+                                            if app.watermark.showNote && !app.watermark.customNote.trimmingCharacters(in: .whitespaces).isEmpty {
+                                                Text("📝 \(app.watermark.customNote)")
+                                                    .font(.system(size: 9.5, weight: .medium))
+                                                    .foregroundColor(.white.opacity(0.88))
                                             }
                                             if app.watermark.showDateTime {
                                                 Text(location.effectiveDateTime(config: app.watermark))
@@ -329,7 +395,7 @@ struct CameraViewfinderView: View {
                         }
                         .padding(10)
 
-                        // Khung Tracking AI bám nét chủ thể thời gian thực (Apple Vision)
+                        // Khung Tracking AI Bám Mắt (Eye-AF) thời gian thực (Apple Vision)
                         if camera.tracker.isEnabled, let rect = camera.tracker.trackedRect {
                             let w = max(44, rect.width * frameSize.width)
                             let h = max(44, rect.height * frameSize.height)
@@ -337,7 +403,7 @@ struct CameraViewfinderView: View {
                             let cy = rect.midY * frameSize.height
                             ZStack(alignment: .top) {
                                 RoundedRectangle(cornerRadius: 10)
-                                    .stroke(Color.green, lineWidth: 2.2)
+                                    .stroke(Color.green.opacity(0.75), lineWidth: 1.8)
                                     .frame(width: w, height: h)
                                 Text("✦ \(camera.tracker.statusLabel) • \(camera.tracker.confidence)%")
                                     .font(.system(size: 9.5, weight: .bold, design: .monospaced))
@@ -350,6 +416,28 @@ struct CameraViewfinderView: View {
                             .position(x: cx, y: cy)
                             .allowsHitTesting(false)
                             .animation(.linear(duration: 0.08), value: rect)
+                        }
+
+                        if camera.tracker.isEnabled, let eye = camera.tracker.eyePoint {
+                            let ex = eye.x * frameSize.width
+                            let ey = eye.y * frameSize.height
+                            ZStack {
+                                RoundedRectangle(cornerRadius: 4)
+                                    .stroke(amber, lineWidth: 2)
+                                    .frame(width: 24, height: 24)
+                                Circle()
+                                    .fill(Color.green)
+                                    .frame(width: 4, height: 4)
+                            }
+                            .position(x: ex, y: ey)
+                            .allowsHitTesting(false)
+                            .animation(.linear(duration: 0.06), value: eye)
+                        }
+
+                        // Lớp khung hướng dẫn tạo dáng trực quan trên khung ngắm
+                        if showPoseGuide {
+                            PoseSilhouetteGuideView(category: poseCategory, accent: amber)
+                                .allowsHitTesting(false)
                         }
 
                         // Focus Reticle
@@ -369,7 +457,65 @@ struct CameraViewfinderView: View {
 
             // ── TIER 3: ONE-HAND CONTROL DECK (THUMB ZONE) ──
             VStack(spacing: 8) {
-                // Brand Simulation Drawer (Fujifilm / Canon / Sony / Nikon / Film)
+                // Thanh điều khiển Xóa phông Bokeh đa sắc / Tia ống kính
+                if selectedMode == .portrait && !isDraggingDial {
+                    VStack(spacing: 6) {
+                        HStack(spacing: 6) {
+                            Text(String(format: "f/%.1f", bokehAperture))
+                                .font(.system(size: 11, weight: .bold, design: .monospaced))
+                                .foregroundColor(amber)
+                            Slider(value: $bokehAperture, in: 1.2...8.0, step: 0.2)
+                                .tint(amber)
+                        }
+                        ScrollView(.horizontal, showsIndicators: false) {
+                            HStack(spacing: 6) {
+                                ForEach(BokehStyleOption.allCases) { st in
+                                    Button {
+                                        bokehStyle = st
+                                        HapticsManager.shared.dialTick(enabled: app.hapticsEnabled)
+                                    } label: {
+                                        Text(st.rawValue)
+                                            .font(.system(size: 10.5, weight: .bold))
+                                            .padding(.horizontal, 10)
+                                            .padding(.vertical, 5)
+                                            .background(bokehStyle == st ? amber.opacity(0.24) : Color.white.opacity(0.06), in: Capsule())
+                                            .foregroundColor(bokehStyle == st ? amber : .white.opacity(0.8))
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    .padding(8)
+                    .background(Color.white.opacity(0.06), in: RoundedRectangle(cornerRadius: 14))
+                }
+
+                // Thanh chọn 4 Mùa AI (Xuân / Hè / Thu / Đông kiểu Vivo AI)
+                if selectedMode == .seasons && !isDraggingDial {
+                    VStack(spacing: 5) {
+                        HStack(spacing: 6) {
+                            ForEach(SeasonEffectOption.allCases) { s in
+                                Button {
+                                    activeSeason = s
+                                    HapticsManager.shared.dialTick(enabled: app.hapticsEnabled)
+                                } label: {
+                                    Text(s.rawValue)
+                                        .font(.system(size: 10.5, weight: .bold))
+                                        .frame(maxWidth: .infinity)
+                                        .padding(.vertical, 6)
+                                        .background(activeSeason == s ? amber.opacity(0.24) : Color.white.opacity(0.06), in: Capsule())
+                                        .foregroundColor(activeSeason == s ? amber : .white.opacity(0.8))
+                                }
+                            }
+                        }
+                        Text(activeSeason.subtitle)
+                            .font(.system(size: 10))
+                            .foregroundColor(.white.opacity(0.7))
+                    }
+                    .padding(8)
+                    .background(Color.white.opacity(0.06), in: RoundedRectangle(cornerRadius: 14))
+                }
+
+                // Brand Simulation Drawer (Tự nhiên / Fuji / Leica / Street / Canon / Sony / Nikon)
                 if showBrandDrawer && !isDraggingDial {
                     VStack(spacing: 6) {
                         ScrollView(.horizontal, showsIndicators: false) {
@@ -583,7 +729,13 @@ struct CameraViewfinderView: View {
                 Form {
                     Section("Thiết bị chụp ảnh hiển thị") {
                         Toggle("Hiển thị tên thiết bị", isOn: $app.watermark.showDeviceName)
-                        TextField("VD: iPhone 11 Pro Max, Leica Q3...", text: $app.watermark.customDeviceName)
+                        TextField("VD: iPhone 20 Pro Max, Leica Q3...", text: $app.watermark.customDeviceName)
+                    }
+                    Section("Watermark Tên Dự Án & Ghi Chú") {
+                        Toggle("Hiển thị tên dự án", isOn: $app.watermark.showProjectName)
+                        TextField("VD: Dự án Phố Cổ 2026", text: $app.watermark.projectName)
+                        Toggle("Hiển thị ghi chú trực tiếp", isOn: $app.watermark.showNote)
+                        TextField("Ghi chú chèn lên ảnh/video...", text: $app.watermark.customNote)
                     }
                     Section("Vị trí, Tọa độ & Thời gian") {
                         Toggle("Tùy chỉnh thủ công theo ý muốn", isOn: $app.watermark.useCustomStamp)
@@ -597,17 +749,86 @@ struct CameraViewfinderView: View {
                         }
                     }
                 }
-                .navigationTitle("Thiết bị & Vị trí")
+                .navigationTitle("Watermark & Vị trí")
                 .toolbar {
                     Button("Xong") { showStampSheet = false }
                 }
             }
             .presentationDetents([.medium, .large])
         }
+        .sheet(isPresented: $showBackgroundSheet) {
+            NavigationStack {
+                VStack(spacing: 14) {
+                    Text("Đổi Background trực tiếp bằng dòng lệnh hoặc giọng nói")
+                        .font(.subheadline)
+                        .foregroundColor(.secondary)
+                    HStack(spacing: 8) {
+                        Button {
+                            bgVoice.toggleListening { spoken in
+                                backgroundPromptText = spoken
+                                activeBackgroundLabel = spoken
+                                showToast("Đổi nền AI: \(spoken)")
+                            }
+                        } label: {
+                            Image(systemName: bgVoice.isListening ? "mic.fill" : "mic")
+                                .foregroundColor(bgVoice.isListening ? .white : amber)
+                                .frame(width: 38, height: 38)
+                                .background(bgVoice.isListening ? Color.red : Color.white.opacity(0.1), in: Circle())
+                        }
+                        TextField("VD: Biển hoàng hôn, Tuyết rơi Tokyo, Studio...", text: $backgroundPromptText)
+                            .textFieldStyle(.roundedBorder)
+                        Button("Áp dụng") {
+                            activeBackgroundLabel = backgroundPromptText.trimmingCharacters(in: .whitespaces)
+                            showToast(activeBackgroundLabel.isEmpty ? "Đã khôi phục nền gốc" : "Đổi nền AI: \(activeBackgroundLabel)")
+                            showBackgroundSheet = false
+                        }
+                        .buttonStyle(.borderedProminent)
+                        .tint(amber)
+                    }
+                    HStack(spacing: 8) {
+                        ForEach(["Biển hoàng hôn", "Phố đêm Tokyo", "Rừng hoa xuân", "Studio xám"], id: \.self) { preset in
+                            Button(preset) {
+                                activeBackgroundLabel = preset
+                                backgroundPromptText = preset
+                                showToast("Đổi nền AI: \(preset)")
+                                showBackgroundSheet = false
+                            }
+                            .font(.system(size: 11, weight: .semibold))
+                            .padding(.horizontal, 10)
+                            .padding(.vertical, 6)
+                            .background(Color.white.opacity(0.1), in: Capsule())
+                        }
+                    }
+                    if !activeBackgroundLabel.isEmpty {
+                        Button("Khôi phục nền thực tế", role: .destructive) {
+                            activeBackgroundLabel = ""
+                            backgroundPromptText = ""
+                            showBackgroundSheet = false
+                        }
+                    }
+                    Spacer()
+                }
+                .padding(18)
+                .navigationTitle("Đổi nền AI trực tiếp")
+                .toolbar {
+                    Button("Đóng") {
+                        bgVoice.stopListening()
+                        showBackgroundSheet = false
+                    }
+                }
+            }
+            .presentationDetents([.fraction(0.42)])
+        }
         .sheet(isPresented: $showFormatSheet) {
             VStack(spacing: 16) {
-                Text("Tỷ lệ khung hình & Chế độ Natural Look")
+                Text("Định dạng ảnh (RAW / HEIF / Phơi sáng) & Tỷ lệ")
                     .font(.headline)
+                Picker("Định dạng chụp", selection: $captureFormat) {
+                    ForEach(CaptureFormatOption.allCases) { fmt in
+                        Text(fmt.rawValue).tag(fmt)
+                    }
+                }
+                .pickerStyle(.segmented)
                 Picker("Tỷ lệ", selection: $aspectRatio) {
                     ForEach(AspectRatioOption.allCases) { ar in
                         Text(ar.rawValue).tag(ar)
@@ -620,7 +841,7 @@ struct CameraViewfinderView: View {
                 Spacer()
             }
             .padding(20)
-            .presentationDetents([.fraction(0.32)])
+            .presentationDetents([.fraction(0.42)])
         }
     }
 
@@ -710,14 +931,14 @@ struct CameraViewfinderView: View {
         camera.refreshTelemetry()
         triggerShutterFlash()
 
-        if selectedMode == .longExp {
+        if captureFormat == .longExp {
             camera.captureLongExposure(frameCount: 10, aspectRatio: aspectRatio) { graded, original in
                 finalizeCapturedPhoto(graded: graded, original: original)
             }
             return
         }
 
-        camera.capturePhoto(proRaw: selectedMode == .proRaw, aspectRatio: aspectRatio) { graded, original in
+        camera.capturePhoto(proRaw: captureFormat == .proRaw, aspectRatio: aspectRatio) { graded, original in
             finalizeCapturedPhoto(graded: graded, original: original)
         }
     }
@@ -731,8 +952,15 @@ struct CameraViewfinderView: View {
         let isoVal = Int(camera.currentISO)
         let shutterText = camera.currentShutterLabel
 
-        let stamped = location.stamp(
+        let withEffects = AIStudioEngine.shared.applyLiveCameraEffects(
             image: graded,
+            season: selectedMode == .seasons ? activeSeason : .none,
+            bokehStyle: selectedMode == .portrait ? bokehStyle : nil,
+            aperture: bokehAperture
+        )
+
+        let stamped = location.stamp(
+            image: withEffects,
             profile: camera.selectedProfile,
             lensLabel: lensText,
             iso: isoVal,
@@ -805,5 +1033,75 @@ struct CameraViewfinderView: View {
         guard let idx = all.firstIndex(where: { $0.id == camera.selectedProfile.id }) else { return }
         let nextIdx = next ? (idx + 1) % all.count : (idx - 1 + all.count) % all.count
         applyProfile(all[nextIdx])
+    }
+}
+
+/// Khung hướng dẫn tạo dáng trực quan trên khung ngắm cho 5 chủ đề chụp ảnh
+private struct PoseSilhouetteGuideView: View {
+    let category: PoseGuideCategory
+    let accent: Color
+
+    var body: some View {
+        GeometryReader { geo in
+            let w = geo.size.width
+            let h = geo.size.height
+            ZStack {
+                switch category {
+                case .standing:
+                    Path { p in
+                        p.addEllipse(in: CGRect(x: w * 0.43, y: h * 0.16, width: w * 0.14, height: w * 0.14))
+                        p.move(to: CGPoint(x: w * 0.5, y: h * 0.27))
+                        p.addLine(to: CGPoint(x: w * 0.46, y: h * 0.54))
+                        p.addLine(to: CGPoint(x: w * 0.38, y: h * 0.85))
+                        p.move(to: CGPoint(x: w * 0.46, y: h * 0.54))
+                        p.addLine(to: CGPoint(x: w * 0.58, y: h * 0.84))
+                        p.move(to: CGPoint(x: w * 0.37, y: h * 0.34))
+                        p.addLine(to: CGPoint(x: w * 0.62, y: h * 0.37))
+                    }
+                    .stroke(accent.opacity(0.72), style: StrokeStyle(lineWidth: 2, dash: [6, 5]))
+                case .sitting:
+                    Path { p in
+                        p.addEllipse(in: CGRect(x: w * 0.42, y: h * 0.24, width: w * 0.14, height: w * 0.14))
+                        p.move(to: CGPoint(x: w * 0.49, y: h * 0.35))
+                        p.addLine(to: CGPoint(x: w * 0.47, y: h * 0.58))
+                        p.addLine(to: CGPoint(x: w * 0.64, y: h * 0.64))
+                        p.addLine(to: CGPoint(x: w * 0.56, y: h * 0.85))
+                        p.move(to: CGPoint(x: w * 0.32, y: h * 0.6))
+                        p.addLine(to: CGPoint(x: w * 0.68, y: h * 0.6))
+                    }
+                    .stroke(accent.opacity(0.72), style: StrokeStyle(lineWidth: 2, dash: [6, 5]))
+                case .flowers:
+                    Path { p in
+                        p.addEllipse(in: CGRect(x: w * 0.43, y: h * 0.22, width: w * 0.16, height: w * 0.16))
+                        p.addEllipse(in: CGRect(x: w * 0.28, y: h * 0.36, width: w * 0.16, height: w * 0.16))
+                        p.move(to: CGPoint(x: w * 0.36, y: h * 0.52))
+                        p.addLine(to: CGPoint(x: w * 0.48, y: h * 0.72))
+                    }
+                    .stroke(Color.pink.opacity(0.8), style: StrokeStyle(lineWidth: 2, dash: [6, 5]))
+                case .stairs:
+                    Path { p in
+                        for step in 0..<4 {
+                            let sy = h * (0.45 + CGFloat(step) * 0.12)
+                            let sx = w * (0.18 + CGFloat(step) * 0.12)
+                            p.move(to: CGPoint(x: sx, y: sy))
+                            p.addLine(to: CGPoint(x: w * 0.85, y: sy))
+                        }
+                        p.addEllipse(in: CGRect(x: w * 0.44, y: h * 0.18, width: w * 0.12, height: w * 0.12))
+                    }
+                    .stroke(accent.opacity(0.75), style: StrokeStyle(lineWidth: 2, dash: [6, 5]))
+                case .group:
+                    Path { p in
+                        let centers: [(CGFloat, CGFloat)] = [(0.5, 0.26), (0.31, 0.34), (0.69, 0.34)]
+                        for (cx, cy) in centers {
+                            p.addEllipse(in: CGRect(x: w * (cx - 0.06), y: h * cy, width: w * 0.12, height: w * 0.12))
+                        }
+                        p.move(to: CGPoint(x: w * 0.22, y: h * 0.78))
+                        p.addLine(to: CGPoint(x: w * 0.5, y: h * 0.22))
+                        p.addLine(to: CGPoint(x: w * 0.78, y: h * 0.78))
+                    }
+                    .stroke(Color.cyan.opacity(0.78), style: StrokeStyle(lineWidth: 2, dash: [6, 5]))
+                }
+            }
+        }
     }
 }

@@ -112,7 +112,31 @@ export const SettingsSheet: React.FC<SettingsSheetProps> = ({
                     type="text"
                     value={settings.watermark.customDeviceName}
                     onChange={(e) => patchWatermark({ customDeviceName: e.target.value })}
-                    placeholder="VD: iPhone 11 Pro Max, Fujifilm X100VI..."
+                    placeholder="VD: iPhone 20 Pro Max, Fujifilm X100VI..."
+                    style={keyInputStyle}
+                  />
+                </div>
+              )}
+              <ToggleRow
+                label="Tên dự án & Ghi chú trên ảnh/video"
+                sub="Chèn tên dự án, ghi chú bản quyền hoặc tải Logo trong bảng chỉnh Watermark"
+                checked={settings.watermark.showProjectName || settings.watermark.showNote}
+                onChange={(v) => patchWatermark({ showProjectName: v, showNote: v })}
+              />
+              {(settings.watermark.showProjectName || settings.watermark.showNote) && (
+                <div style={{ display: 'flex', flexDirection: 'column', gap: 6, marginBottom: 6 }}>
+                  <input
+                    type="text"
+                    value={settings.watermark.projectName}
+                    onChange={(e) => patchWatermark({ projectName: e.target.value, showProjectName: true })}
+                    placeholder="Tên dự án (VD: Lookbook Xuân 2027)"
+                    style={keyInputStyle}
+                  />
+                  <input
+                    type="text"
+                    value={settings.watermark.customNote}
+                    onChange={(e) => patchWatermark({ customNote: e.target.value, showNote: true })}
+                    placeholder="Ghi chú trực tiếp (VD: © CameraAi.LTD)"
                     style={keyInputStyle}
                   />
                 </div>
@@ -397,7 +421,7 @@ export const SettingsSheet: React.FC<SettingsSheetProps> = ({
           }}
         >
           <Sliders size={12} />
-          <span>CameraAi.LTD v1.1 • Máy ảnh Chuyên nghiệp &amp; Studio AI</span>
+          <span>CameraAi.LTD v1.3.0 • Máy ảnh Chuyên nghiệp &amp; Studio AI</span>
           <Volume2 size={12} />
         </div>
       </div>

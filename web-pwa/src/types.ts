@@ -1,18 +1,18 @@
-export type CameraBrand = 'Natural' | 'Fujifilm' | 'Canon' | 'Sony' | 'Nikon' | 'Film';
+export type CameraBrand = 'Natural' | 'Fujifilm' | 'Leica' | 'Canon' | 'Sony' | 'Nikon' | 'Street';
 
 export interface ColorGradeParams {
-  exposure: number;       // -1.0 to 1.0
-  contrast: number;       // -0.5 to 0.8
-  saturation: number;     // -1.0 to 0.8
-  vibrance: number;       // -0.5 to 0.6
-  temperature: number;    // -1.0 (cool) to 1.0 (warm)
-  tint: number;           // -1.0 (green) to 1.0 (magenta)
-  highlights: number;     // -0.6 to 0.6
-  shadows: number;        // -0.6 to 0.6
-  fade: number;           // 0 to 0.25 (black lift)
-  vignette: number;       // 0 to 0.6
-  grain: number;          // 0 to 0.35
-  sharpness: number;      // -0.3 (soft natural) to 0.6
+  exposure: number;
+  contrast: number;
+  saturation: number;
+  vibrance: number;
+  temperature: number;
+  tint: number;
+  highlights: number;
+  shadows: number;
+  fade: number;
+  vignette: number;
+  grain: number;
+  sharpness: number;
   monochrome: boolean;
   shadowTint: [number, number, number];
   highlightTint: [number, number, number];
@@ -31,10 +31,26 @@ export interface FilmProfile {
   params: ColorGradeParams;
 }
 
-export type CameraMode = 'VIDEO' | 'PHOTO' | 'PRO RAW' | 'LONG EXP' | 'AI STUDIO';
-export type CaptureFormat = 'HEIF 12MP' | 'ProRAW 48MP' | 'RAW 12MP' | 'Apple Log 4K60' | '4K 60fps';
+/** Chuyển Ảnh RAW vào bảng lựa chọn Định dạng để lấy không gian cho Xóa phông & 4 Mùa AI */
+export type CameraMode = 'VIDEO' | 'PHOTO' | 'PORTRAIT' | 'SEASONS' | 'AI STUDIO';
+export type CaptureFormat = 'HEIF 12MP' | 'ProRAW 48MP' | 'RAW 12MP' | 'Phơi sáng dài AI' | 'Apple Log 4K60' | '4K 60fps';
 export type AspectRatio = '3:4' | '16:9' | '1:1';
 export type AIProvider = 'local' | 'gemini' | 'openai';
+
+export type SeasonEffect = 'none' | 'spring' | 'summer' | 'autumn' | 'winter';
+export type BokehStyle = 'classic' | 'rainbow' | 'starburst' | 'anamorphic';
+export type BackgroundPresetId =
+  | 'none'
+  | 'beach-sunset'
+  | 'tokyo-night'
+  | 'paris-eiffel'
+  | 'dalat-pine'
+  | 'studio-white'
+  | 'studio-blue'
+  | 'warm-cafe'
+  | 'snow-alps';
+
+export type PoseCategoryId = 'standing' | 'sitting' | 'flowers' | 'stairs' | 'group';
 
 export interface ManualSettings {
   enabled: boolean;
@@ -66,14 +82,20 @@ export interface WatermarkSettings {
   showProfileBadge: boolean;
   showExif: boolean;
   style: 'minimal-hud' | 'film-frame' | 'leica-bar';
-  /** Tên thiết bị chụp ảnh hiển thị trên màn hình & dấu ảnh (có thể tùy chỉnh) */
+  /** Mặc định thiết bị chụp: iPhone 20 Pro Max */
   customDeviceName: string;
-  /** Bật tùy chỉnh thủ công vị trí, tọa độ & ngày giờ thay vì lấy tự động */
+  /** Chèn Logo, Tên dự án & Ghi chú trực tiếp lên ảnh và video */
+  showLogo: boolean;
+  logoDataUrl: string;
+  showProjectName: boolean;
+  projectName: string;
+  showNote: boolean;
+  customNote: string;
+  /** Bật tùy chỉnh thủ công vị trí, tọa độ & ngày giờ */
   useCustomStamp: boolean;
   customLocationName: string;
   customLatitude: string;
   customLongitude: string;
-  /** Chuỗi dạng YYYY-MM-DDTHH:mm (để trống = dùng thời gian thực) */
   customDateTime: string;
 }
 
@@ -89,33 +111,32 @@ export interface AppSettings {
   aiCloudProvider: AIProvider;
   geminiApiKey: string;
   openaiApiKey: string;
-  /** Cho phép Gemini / ChatGPT sửa trực tiếp pixel ảnh (Image-to-Image) khi có key */
   enableDirectImageGen: boolean;
 }
 
 export interface EditAdjustments {
-  exposure: number;       // -100 to 100
-  contrast: number;       // -100 to 100
-  highlights: number;     // -100 to 100
-  shadows: number;        // -100 to 100
-  temperature: number;    // -100 to 100
-  saturation: number;     // -100 to 100
-  sharpness: number;      // -50 to 100
-  grain: number;          // 0 to 100
-  vignette: number;       // 0 to 100
-  skinSmooth: number;     // 0 to 100 (Làm mịn da AI)
-  eyeBrighten: number;    // 0 to 100 (Sáng mắt & khối)
-  blemishClean: number;   // 0 to 100 (Làm đều màu da / xóa khuyết điểm)
-  portraitGlow: number;   // 0 to 100 (Ánh sáng hồng hào chân dung)
+  exposure: number;
+  contrast: number;
+  highlights: number;
+  shadows: number;
+  temperature: number;
+  saturation: number;
+  sharpness: number;
+  grain: number;
+  vignette: number;
+  skinSmooth: number;
+  eyeBrighten: number;
+  blemishClean: number;
+  portraitGlow: number;
   relightEnabled: boolean;
-  relightX: number;       // 0 to 1
-  relightY: number;       // 0 to 1
-  relightIntensity: number; // 0 to 100
-  relightWarmth: number;  // -50 to 50
+  relightX: number;
+  relightY: number;
+  relightIntensity: number;
+  relightWarmth: number;
   profileId: string;
-  profileIntensity: number; // 0 to 100
+  profileIntensity: number;
   cropAspect: 'original' | '3:4' | '16:9' | '1:1';
-  denoiseStrength: number; // 0 to 100
+  denoiseStrength: number;
   upscaled: boolean;
 }
 

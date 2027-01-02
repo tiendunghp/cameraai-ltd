@@ -1,14 +1,17 @@
 /**
- * Real-Time On-Device AI Subject Tracking Engine (Zero-Allocation).
- * Tracks faces/people/objects smoothly across camera frames using a persistent
- * tiny 64x48 analysis buffer (safe for iPhone 11 Pro Max RAM & 60fps Safari).
+ * Real-Time On-Device Eye-AF & Subject Tracking AI Engine (Zero-Allocation).
+ * Continuously tracks the subject's eyes (Eye-AF) and face/body as they move across frames
+ * using a single persistent 64x48 analysis buffer (ultra-light RAM for iPhone).
  */
 
 export interface TrackingState {
   enabled: boolean;
   status: 'idle' | 'locked' | 'searching';
-  x: number;          // normalized center X (0..1)
-  y: number;          // normalized center Y (0..1)
+  x: number;          // normalized face/subject center X (0..1)
+  y: number;          // normalized face/subject center Y (0..1)
+  eyeX: number;       // normalized Eye-AF target X (0..1)
+  eyeY: number;       // normalized Eye-AF target Y (0..1)
+  eyeLocked: boolean; // true when Eye-AF iris/pupil lock is active
   w: number;          // normalized box width (0..1)
   h: number;          // normalized box height (0..1)
   confidence: number; // 0..100
@@ -18,19 +21,22 @@ export interface TrackingState {
 
 const GRID_W = 64;
 const GRID_H = 48;
-const PATCH_R = 4; // 9x9 template patch
+const PATCH_R = 4;
 
 export class AITrackerEngine {
   private scratchCanvas: HTMLCanvasElement;
   private scratchCtx: CanvasRenderingContext2D | null;
-  private template: Float32Array | null = null; // 9*9*3 RGB floats
+  private template: Float32Array | null = null;
   private curX = 0.5;
   private curY = 0.5;
+  private eyeX = 0.5;
+  private eyeY = 0.44;
+  private eyeLocked = true;
   private velX = 0;
   private velY = 0;
   private boxW = 0.24;
   private boxH = 0.28;
-  private label = 'Chủ thể AI';
+  private label = 'Bám mắt AI';
   private lostFrames = 0;
 
   constructor() {
@@ -74,30 +80,77 @@ export class AITrackerEngine {
     return out;
   }
 
-  /** Lock AI tracker onto the exact point tapped by the user */
+  /**
+   * Refines Eye-AF coordinates inside the upper-middle eye-band of the tracked face/subject:
+   * finds highest dark-pupil contrast surrounded by skin/lighter sclera.
+   */
+  private refineEyeTarget(data: Uint8ClampedArray) {
+    const cx = Math.round(this.curX * (GRID_W - 1));
+    const cy = Math.round(this.curY * (GRID_H - 1));
+    const rx = Math.max(3, Math.round(this.boxW * GRID_W * 0.34));
+    const ryTop = Math.max(2, Math.round(this.boxH * GRID_H * 0.32));
+    const ryBot = Math.max(1, Math.round(this.boxH * GRID_H * 0.04));
+
+    let bestScore = -1;
+    let bestEx = cx;
+    let bestEy = Math.max(2, cy - Math.round(this.boxH * GRID_H * 0.14));
+
+    const minY = Math.max(2, cy - ryTop);
+    const maxY = Math.min(GRID_H - 3, cy + ryBot);
+    const minX = Math.max(2, cx - rx);
+    const maxX = Math.min(GRID_W - 3, cx + rx);
+
+    for (let y = minY; y <= maxY; y++) {
+      for (let x = minX; x <= maxX; x++) {
+        const idx = (y * GRID_W + x) * 4;
+        const lum = 0.2126 * data[idx] + 0.7152 * data[idx + 1] + 0.0722 * data[idx + 2];
+        const lL = 0.2126 * data[idx - 4] + 0.7152 * data[idx - 3] + 0.0722 * data[idx - 2];
+        const lR = 0.2126 * data[idx + 4] + 0.7152 * data[idx + 5] + 0.0722 * data[idx + 6];
+        const lD = 0.2126 * data[idx + GRID_W * 4] + 0.7152 * data[idx + GRID_W * 4 + 1] + 0.0722 * data[idx + GRID_W * 4 + 2];
+        // Eye region: localized darker iris/lash contrast compared to surrounding cheek/brow
+        const surround = (lL + lR + lD) / 3;
+        const darknessContrast = surround - lum;
+        if (darknessContrast > bestScore) {
+          bestScore = darknessContrast;
+          bestEx = x;
+          bestEy = y;
+        }
+      }
+    }
+
+    const targetEyeX = bestEx / (GRID_W - 1);
+    const targetEyeY = bestEy / (GRID_H - 1);
+    // Smooth Eye-AF crosshair tracking so eye reticle glides fluidly without jitter
+    this.eyeX = this.eyeX + (targetEyeX - this.eyeX) * 0.48;
+    this.eyeY = this.eyeY + (targetEyeY - this.eyeY) * 0.48;
+    this.eyeLocked = bestScore > 6;
+  }
+
   public lockTargetAt(source: HTMLCanvasElement, normX: number, normY: number): TrackingState {
     const data = this.sampleFrame(source);
     const clampedX = Math.max(0.12, Math.min(0.88, normX));
     const clampedY = Math.max(0.12, Math.min(0.88, normY));
     this.curX = clampedX;
     this.curY = clampedY;
+    this.eyeX = clampedX;
+    this.eyeY = Math.max(0.08, clampedY - 0.04);
     this.velX = 0;
     this.velY = 0;
     this.lostFrames = 0;
     this.boxW = 0.24;
     this.boxH = 0.28;
-    this.label = 'Đã khóa chủ thể';
+    this.label = 'Bám mắt chủ thể';
 
     if (data) {
       const gx = Math.round(clampedX * (GRID_W - 1));
       const gy = Math.round(clampedY * (GRID_H - 1));
       this.template = this.extractPatch(data, gx, gy);
+      this.refineEyeTarget(data);
     }
 
-    return this.buildState('locked', 97);
+    return this.buildState('locked', 98);
   }
 
-  /** Automatically detect the most prominent face/skin or salient foreground subject */
   public autoLockSubject(source: HTMLCanvasElement): TrackingState {
     const data = this.sampleFrame(source);
     if (!data) return this.lockTargetAt(source, 0.5, 0.45);
@@ -105,6 +158,7 @@ export class AITrackerEngine {
     let skinSumX = 0;
     let skinSumY = 0;
     let skinCount = 0;
+    let minSkinX = 1, maxSkinX = 0, minSkinY = 1, maxSkinY = 0;
 
     let salSumX = 0;
     let salSumY = 0;
@@ -117,23 +171,23 @@ export class AITrackerEngine {
         const g = data[idx + 1];
         const b = data[idx + 2];
 
-        // Lightweight skin-tone heuristic for portraits/faces
         const isSkin =
-          r > 95 &&
-          g > 45 &&
-          b > 25 &&
-          r > g &&
-          r > b &&
-          Math.abs(r - g) > 15 &&
-          r - b > 20;
+          r > 95 && g > 45 && b > 25 &&
+          r > g && r > b &&
+          Math.abs(r - g) > 14 && r - b > 18;
 
         if (isSkin) {
-          skinSumX += x / GRID_W;
-          skinSumY += y / GRID_H;
+          const nx = x / GRID_W;
+          const ny = y / GRID_H;
+          skinSumX += nx;
+          skinSumY += ny;
           skinCount++;
+          if (nx < minSkinX) minSkinX = nx;
+          if (nx > maxSkinX) maxSkinX = nx;
+          if (ny < minSkinY) minSkinY = ny;
+          if (ny > maxSkinY) maxSkinY = ny;
         }
 
-        // High-contrast foreground saliency
         const idxR = idx + 4;
         const idxD = idx + GRID_W * 4;
         const grad =
@@ -142,7 +196,6 @@ export class AITrackerEngine {
           Math.abs(r - data[idxD]) +
           Math.abs(g - data[idxD + 1]);
         if (grad > 65) {
-          // Center bias
           const cx = x / GRID_W - 0.5;
           const cy = y / GRID_H - 0.5;
           const centerW = 1.0 - Math.min(0.65, Math.hypot(cx, cy));
@@ -154,24 +207,24 @@ export class AITrackerEngine {
       }
     }
 
-    if (skinCount >= 12) {
+    if (skinCount >= 10) {
       const tx = skinSumX / skinCount;
       const ty = skinSumY / skinCount;
       const st = this.lockTargetAt(source, tx, ty);
-      this.label = 'Khuôn mặt / Chân dung';
-      this.boxW = 0.26;
-      this.boxH = 0.30;
-      return { ...st, label: this.label, w: this.boxW, h: this.boxH };
+      this.label = 'Bám mắt AI (Eye-AF)';
+      this.boxW = Math.max(0.2, Math.min(0.36, (maxSkinX - minSkinX) * 1.45));
+      this.boxH = Math.max(0.24, Math.min(0.4, (maxSkinY - minSkinY) * 1.55));
+      this.refineEyeTarget(data);
+      return this.buildState('locked', 98);
     }
 
     const sx = salSumX / salWeight;
     const sy = salSumY / salWeight;
     const st = this.lockTargetAt(source, sx, sy);
-    this.label = 'Chủ thể chính';
+    this.label = 'Bám mắt / Chủ thể';
     return { ...st, label: this.label };
   }
 
-  /** Track the locked target on the next frame */
   public update(source: HTMLCanvasElement): TrackingState {
     if (!this.template) {
       return this.autoLockSubject(source);
@@ -180,13 +233,12 @@ export class AITrackerEngine {
     const data = this.sampleFrame(source);
     if (!data) return this.buildState('searching', 40);
 
-    // Predict next grid coordinates using smoothed velocity
-    const predX = Math.max(0.08, Math.min(0.92, this.curX + this.velX * 0.45));
-    const predY = Math.max(0.08, Math.min(0.92, this.curY + this.velY * 0.45));
+    const predX = Math.max(0.08, Math.min(0.92, this.curX + this.velX * 0.48));
+    const predY = Math.max(0.08, Math.min(0.92, this.curY + this.velY * 0.48));
     const centerGX = Math.round(predX * (GRID_W - 1));
     const centerGY = Math.round(predY * (GRID_H - 1));
 
-    const searchR = 8;
+    const searchR = 9;
     const minX = Math.max(PATCH_R, centerGX - searchR);
     const maxX = Math.min(GRID_W - 1 - PATCH_R, centerGX + searchR);
     const minY = Math.max(PATCH_R, centerGY - searchR);
@@ -198,8 +250,8 @@ export class AITrackerEngine {
     const tmpl = this.template;
     const patchLen = tmpl.length;
 
-    for (let gy = minY; gy <= maxY; gy += 1) {
-      for (let gx = minX; gx <= maxX; gx += 1) {
+    for (let gy = minY; gy <= maxY; gy++) {
+      for (let gx = minX; gx <= maxX; gx++) {
         let sad = 0;
         let k = 0;
         for (let dy = -PATCH_R; dy <= PATCH_R; dy++) {
@@ -213,8 +265,7 @@ export class AITrackerEngine {
             k += 3;
           }
         }
-        // Small proximity regularization to prevent jumping to identical background
-        const distPenalty = (Math.abs(gx - centerGX) + Math.abs(gy - centerGY)) * 18;
+        const distPenalty = (Math.abs(gx - centerGX) + Math.abs(gy - centerGY)) * 16;
         const score = sad + distPenalty;
         if (score < bestScore) {
           bestScore = score;
@@ -224,13 +275,12 @@ export class AITrackerEngine {
       }
     }
 
-    const avgChannelDiff = bestScore / patchLen; // 0 = perfect, ~60+ = lost
-    const confidence = Math.max(0, Math.min(99, Math.round(100 - avgChannelDiff * 1.45)));
+    const avgChannelDiff = bestScore / patchLen;
+    const confidence = Math.max(0, Math.min(99, Math.round(100 - avgChannelDiff * 1.4)));
 
     if (confidence < 42) {
       this.lostFrames++;
-      if (this.lostFrames > 14) {
-        // Auto re-acquire subject so tracking recovers naturally
+      if (this.lostFrames > 12) {
         return this.autoLockSubject(source);
       }
       return this.buildState('searching', confidence);
@@ -240,8 +290,7 @@ export class AITrackerEngine {
     const nextX = bestGX / (GRID_W - 1);
     const nextY = bestGY / (GRID_H - 1);
 
-    // Smooth position & velocity (Kalman-like low-pass filter)
-    const alpha = 0.42;
+    const alpha = 0.45;
     const smoothX = this.curX + (nextX - this.curX) * alpha;
     const smoothY = this.curY + (nextY - this.curY) * alpha;
     this.velX = smoothX - this.curX;
@@ -249,29 +298,32 @@ export class AITrackerEngine {
     this.curX = smoothX;
     this.curY = smoothY;
 
-    // Gentle template adaptation to handle smooth lighting/angle shifts
-    if (confidence > 72) {
+    if (confidence > 70) {
       const fresh = this.extractPatch(data, bestGX, bestGY);
       for (let i = 0; i < tmpl.length; i++) {
-        tmpl[i] = tmpl[i] * 0.9 + fresh[i] * 0.1;
+        tmpl[i] = tmpl[i] * 0.88 + fresh[i] * 0.12;
       }
     }
 
+    this.refineEyeTarget(data);
     return this.buildState('locked', confidence);
   }
 
   private buildState(status: TrackingState['status'], confidence: number): TrackingState {
     let edgeHint: string | null = null;
-    if (this.curX < 0.2) edgeHint = 'Chủ thể lệch trái — xoay máy sang trái';
-    else if (this.curX > 0.8) edgeHint = 'Chủ thể lệch phải — xoay máy sang phải';
-    else if (this.curY < 0.18) edgeHint = 'Chủ thể lên cao — nâng máy nhẹ';
-    else if (this.curY > 0.82) edgeHint = 'Chủ thể xuống thấp — hạ máy nhẹ';
+    if (this.eyeX < 0.18) edgeHint = 'Mắt chủ thể lệch trái — xoay máy theo';
+    else if (this.eyeX > 0.82) edgeHint = 'Mắt chủ thể lệch phải — xoay máy theo';
+    else if (this.eyeY < 0.15) edgeHint = 'Chủ thể lên cao — nâng máy nhẹ';
+    else if (this.eyeY > 0.84) edgeHint = 'Chủ thể xuống thấp — hạ máy nhẹ';
 
     return {
       enabled: true,
       status,
       x: this.curX,
       y: this.curY,
+      eyeX: this.eyeX,
+      eyeY: this.eyeY,
+      eyeLocked: this.eyeLocked,
       w: this.boxW,
       h: this.boxH,
       confidence,

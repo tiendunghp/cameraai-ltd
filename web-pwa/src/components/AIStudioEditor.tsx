@@ -22,7 +22,8 @@ import {
   KeyRound,
   Loader2,
   Bot,
-  X
+  X,
+  PlusCircle
 } from 'lucide-react';
 import { AIProvider, AppSettings, CameraBrand, CapturedItem, EditAdjustments } from '../types';
 import { CAMERA_BRANDS, FILM_PROFILES, getProfileById } from '../data/filmProfiles';
@@ -33,6 +34,7 @@ import {
   applyLocalIdPhotoBackdrop,
   computeAutoEnhance,
   parseVoiceToEditCommand,
+  runAIAddObject,
   runAIExpand,
   runMagicEraserInpaint,
   runSmartUpscaleDenoise
@@ -126,6 +128,7 @@ export const AIStudioEditor: React.FC<AIStudioEditorProps> = ({
   const [aiStatus, setAiStatus] = useState<string | null>(null);
   const [isProcessingAI, setIsProcessingAI] = useState(false);
   const [showApiModal, setShowApiModal] = useState(false);
+  const [showAddObjectBar, setShowAddObjectBar] = useState(false);
 
   // Nhập lệnh giọng nói / văn bản
   const [promptInput, setPromptInput] = useState('');
@@ -313,7 +316,17 @@ export const AIStudioEditor: React.FC<AIStudioEditorProps> = ({
     Haptics.aiSuccess(settings.hapticsEnabled);
     const expanded = runAIExpand(img);
     commitSnapshot(expanded, adj);
-    flashStatus('Đã mở rộng khung hình thêm 16% bằng AI');
+    flashStatus('AI đã mở rộng khung & lấy điểm tương đồng đắp viền liền mạch');
+  };
+
+  const handleAddObjectDirect = (cmd: string) => {
+    const img = imgObjRef.current;
+    if (!img || !cmd.trim()) return;
+    const res = runAIAddObject(img, cmd);
+    commitSnapshot(res.dataUrl, adj);
+    Haptics.aiSuccess(settings.hapticsEnabled);
+    setShowAddObjectBar(false);
+    flashStatus(`Đã thêm vật thể AI: ${res.label}`);
   };
 
   const handleSmartDenoise = () => {
@@ -377,7 +390,10 @@ export const AIStudioEditor: React.FC<AIStudioEditorProps> = ({
       }
 
       const action = res.triggerAction || preset?.extraAction;
-      if (action === 'auto-enhance' && imgObjRef.current) {
+      if (action === 'add-object' && imgObjRef.current) {
+        const added = runAIAddObject(imgObjRef.current, res.addObjectPrompt || cleanText);
+        commitSnapshot(added.dataUrl, nextAdj);
+      } else if (action === 'auto-enhance' && imgObjRef.current) {
         const auto = computeAutoEnhance(imgObjRef.current);
         commitSnapshot(workingImgSrc, { ...nextAdj, ...auto });
       } else if (action === 'expand' && imgObjRef.current) {
@@ -935,8 +951,17 @@ export const AIStudioEditor: React.FC<AIStudioEditorProps> = ({
                 }}
               />
               <MagicActionButton
+                icon={<PlusCircle size={14} />}
+                label="Thêm vật thể"
+                active={showAddObjectBar}
+                onClick={() => {
+                  setShowAddObjectBar((v) => !v);
+                  Haptics.dialTick(settings.hapticsEnabled);
+                }}
+              />
+              <MagicActionButton
                 icon={<Maximize2 size={14} />}
-                label="Mở rộng khung"
+                label="Mở rộng AI"
                 onClick={handleAIExpand}
               />
               <MagicActionButton
@@ -960,6 +985,40 @@ export const AIStudioEditor: React.FC<AIStudioEditorProps> = ({
                 onClick={handleSmartDenoise}
               />
             </div>
+            {/* Thanh chọn nhanh Thêm vật thể bằng câu lệnh / giọng nói */}
+            {showAddObjectBar && (
+              <div className="no-scrollbar" style={{ display: 'flex', gap: 5, overflowX: 'auto' }}>
+                {[
+                  { icon: '🌸', label: 'Hoa anh đào', cmd: 'Thêm hoa anh đào rơi' },
+                  { icon: '❄️', label: 'Tuyết rơi', cmd: 'Thêm tuyết rơi mùa đông' },
+                  { icon: '🕊️', label: 'Chim bay', cmd: 'Thêm đàn chim bay' },
+                  { icon: '🌕', label: 'Trăng tròn', cmd: 'Thêm vầng trăng tròn' },
+                  { icon: '🏮', label: 'Đèn lồng', cmd: 'Thêm đèn lồng đỏ' },
+                  { icon: '🌈', label: 'Cầu vồng', cmd: 'Thêm cầu vồng' },
+                  { icon: '🦋', label: 'Bướm bay', cmd: 'Thêm bướm bay' },
+                  { icon: '☀️', label: 'Tia nắng', cmd: 'Thêm tia nắng lấp lánh' }
+                ].map((obj) => (
+                  <button
+                    key={obj.label}
+                    onClick={() => handleAddObjectDirect(obj.cmd)}
+                    style={{
+                      padding: '5px 10px',
+                      borderRadius: 99,
+                      border: '1px solid rgba(56,189,248,0.4)',
+                      background: 'rgba(56,189,248,0.12)',
+                      color: '#bae6fd',
+                      fontSize: 10.5,
+                      fontWeight: 600,
+                      whiteSpace: 'nowrap',
+                      cursor: 'pointer',
+                      flexShrink: 0
+                    }}
+                  >
+                    {obj.icon} {obj.label}
+                  </button>
+                ))}
+              </div>
+            )}
           </div>
         )}
 
@@ -978,22 +1037,22 @@ export const AIStudioEditor: React.FC<AIStudioEditorProps> = ({
               onDragStateChange={setIsDraggingDial}
             />
 
-            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(6, minmax(0, 1fr))', gap: 4 }}>
+            <div className="no-scrollbar" style={{ display: 'flex', gap: 5, overflowX: 'auto', paddingRight: 8 }}>
               {CAMERA_BRANDS.map((b) => (
                 <button
                   key={b.id}
                   onClick={() => setLooksBrand(b.id)}
                   style={{
-                    padding: '5px 2px',
+                    padding: '5px 10px',
                     borderRadius: 9,
                     border: looksBrand === b.id ? '1px solid #f5b82e' : '1px solid rgba(255,255,255,0.1)',
                     background: looksBrand === b.id ? 'rgba(245,184,46,0.18)' : 'rgba(255,255,255,0.05)',
                     color: looksBrand === b.id ? '#f5b82e' : '#e2e8f0',
-                    fontSize: 10.5,
+                    fontSize: 11,
                     fontWeight: 700,
                     whiteSpace: 'nowrap',
-                    textAlign: 'center',
-                    cursor: 'pointer'
+                    cursor: 'pointer',
+                    flexShrink: 0
                   }}
                 >
                   {b.label}

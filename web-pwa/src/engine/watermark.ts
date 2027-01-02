@@ -68,9 +68,99 @@ export function toDateTimeLocalString(date: Date): string {
   return `${yyyy}-${mm}-${dd}T${hh}:${min}`;
 }
 
+// Cache loaded logo HTMLImageElement for instant 60fps video & photo stamping
+let cachedLogoUrl = '';
+let cachedLogoImg: HTMLImageElement | null = null;
+
+function getCachedLogoImage(url: string): HTMLImageElement | null {
+  if (!url) return null;
+  if (url === cachedLogoUrl && cachedLogoImg && cachedLogoImg.complete && cachedLogoImg.naturalWidth > 0) {
+    return cachedLogoImg;
+  }
+  if (url !== cachedLogoUrl) {
+    cachedLogoUrl = url;
+    const img = new Image();
+    img.crossOrigin = 'anonymous';
+    img.src = url;
+    cachedLogoImg = img;
+  }
+  return cachedLogoImg && cachedLogoImg.complete && cachedLogoImg.naturalWidth > 0 ? cachedLogoImg : null;
+}
+
 /**
- * Stamps GPS coordinates, location label, date/time, and camera simulation profile
- * onto the final captured photo canvas.
+ * Draws custom Logo, Project Name & Note watermark directly onto a Canvas2D context
+ * (used for BOTH live video recording frames and captured high-res photos).
+ */
+export function drawBrandingWatermark(
+  ctx: CanvasRenderingContext2D,
+  w: number,
+  h: number,
+  settings: WatermarkSettings
+) {
+  if (!settings.enabled) return;
+  const hasLogo = settings.showLogo && Boolean(settings.logoDataUrl);
+  const hasProject = settings.showProjectName && settings.projectName.trim().length > 0;
+  const hasNote = settings.showNote && settings.customNote.trim().length > 0;
+  if (!hasLogo && !hasProject && !hasNote) return;
+
+  const padX = Math.max(28, Math.round(w * 0.072));
+  const padY = Math.round(w * 0.032);
+  const fontSize = Math.max(11, Math.round(w * 0.02));
+  const logoImg = hasLogo ? getCachedLogoImage(settings.logoDataUrl) : null;
+  const logoSize = logoImg ? Math.max(24, Math.round(w * 0.062)) : 0;
+
+  ctx.save();
+  ctx.font = `700 ${fontSize}px "Be Vietnam Pro", -apple-system, sans-serif`;
+  const projW = hasProject ? ctx.measureText(settings.projectName.trim()).width : 0;
+  ctx.font = `500 ${Math.round(fontSize * 0.88)}px "Be Vietnam Pro", -apple-system, sans-serif`;
+  const noteW = hasNote ? ctx.measureText(settings.customNote.trim()).width : 0;
+  const textW = Math.max(projW, noteW);
+
+  const boxPadX = 9;
+  const boxPadY = 6;
+  const textLines = (hasProject ? 1 : 0) + (hasNote ? 1 : 0);
+  const textH = textLines * Math.round(fontSize * 1.36);
+  const innerH = Math.max(logoSize, textH);
+  const gap = logoImg && textLines > 0 ? 7 : 0;
+  const boxW = Math.min(w - padX * 2, logoSize + gap + textW + boxPadX * 2);
+  const boxH = innerH + boxPadY * 2;
+  const boxX = w - padX - boxW;
+  const boxY = padY;
+
+  ctx.fillStyle = 'rgba(8, 8, 12, 0.56)';
+  roundRect(ctx, boxX, boxY, boxW, boxH, 10);
+  ctx.fill();
+  ctx.strokeStyle = 'rgba(255,255,255,0.18)';
+  ctx.lineWidth = 1;
+  ctx.stroke();
+
+  let curX = boxX + boxPadX;
+  if (logoImg) {
+    const ly = boxY + (boxH - logoSize) * 0.5;
+    ctx.drawImage(logoImg, curX, ly, logoSize, logoSize);
+    curX += logoSize + gap;
+  }
+
+  let curY = boxY + (boxH - textH) * 0.5;
+  ctx.textAlign = 'left';
+  ctx.textBaseline = 'top';
+  if (hasProject) {
+    ctx.fillStyle = '#f5b82e';
+    ctx.font = `700 ${fontSize}px "Be Vietnam Pro", -apple-system, sans-serif`;
+    ctx.fillText(settings.projectName.trim(), curX, curY);
+    curY += Math.round(fontSize * 1.38);
+  }
+  if (hasNote) {
+    ctx.fillStyle = 'rgba(248, 250, 252, 0.9)';
+    ctx.font = `500 ${Math.round(fontSize * 0.88)}px "Be Vietnam Pro", -apple-system, sans-serif`;
+    ctx.fillText(settings.customNote.trim(), curX, curY);
+  }
+  ctx.restore();
+}
+
+/**
+ * Stamps Device Name, GPS coordinates, location label, date/time, Logo, Project Name, Note,
+ * and camera simulation profile onto the final captured photo canvas.
  */
 export function applyPhotoWatermark(
   sourceCanvas: HTMLCanvasElement,
@@ -85,9 +175,8 @@ export function applyPhotoWatermark(
   const dt = formatDateTimeVN(geo.timestamp);
   const coords = formatCoordCompact(geo.latitude, geo.longitude);
 
-  // Leica-style studio bar adds a crisp bottom frame
   if (settings.style === 'leica-bar') {
-    const barH = Math.max(76, Math.round(h * 0.11));
+    const barH = Math.max(82, Math.round(h * 0.115));
     const out = document.createElement('canvas');
     out.width = w;
     out.height = h + barH;
@@ -95,6 +184,8 @@ export function applyPhotoWatermark(
     if (!ctx) return sourceCanvas;
 
     ctx.drawImage(sourceCanvas, 0, 0);
+    drawBrandingWatermark(ctx, w, h, settings);
+
     ctx.fillStyle = '#09090b';
     ctx.fillRect(0, h, w, barH);
     ctx.fillStyle = 'rgba(255,255,255,0.12)';
@@ -102,12 +193,11 @@ export function applyPhotoWatermark(
 
     const padX = Math.round(w * 0.045);
     const midY = h + barH * 0.5;
-    const titleSize = Math.max(15, Math.round(barH * 0.25));
-    const subSize = Math.max(11, Math.round(barH * 0.175));
+    const titleSize = Math.max(14, Math.round(barH * 0.24));
+    const subSize = Math.max(10.5, Math.round(barH * 0.17));
 
-    // Left: Device Name / Brand + Film Simulation
     ctx.fillStyle = '#f8fafc';
-    ctx.font = `700 ${titleSize}px "Be Vietnam Pro", -apple-system, BlinkMacSystemFont, sans-serif`;
+    ctx.font = `700 ${titleSize}px "Be Vietnam Pro", -apple-system, sans-serif`;
     ctx.textBaseline = 'bottom';
     const deviceTitle =
       settings.showDeviceName && settings.customDeviceName.trim()
@@ -117,16 +207,15 @@ export function applyPhotoWatermark(
 
     if (settings.showProfileBadge) {
       ctx.fillStyle = '#f5b82e';
-      ctx.font = `600 ${subSize}px -apple-system, BlinkMacSystemFont, sans-serif`;
+      ctx.font = `600 ${subSize}px "Be Vietnam Pro", -apple-system, sans-serif`;
       ctx.textBaseline = 'top';
       ctx.fillText(`${profile.brand.toUpperCase()} • ${profile.name}`, padX, midY + 4);
     }
 
-    // Right: Coordinates + Date/Time + EXIF
     ctx.textAlign = 'right';
     if (settings.showDateTime || settings.showExif) {
       ctx.fillStyle = '#f8fafc';
-      ctx.font = `600 ${subSize}px ui-monospace, SFMono-Regular, monospace`;
+      ctx.font = `600 ${subSize}px "JetBrains Mono", ui-monospace, monospace`;
       ctx.textBaseline = 'bottom';
       const topRight = [
         settings.showExif ? `${lensLabel}  ${shutterSpeed}  ISO ${iso}` : '',
@@ -138,8 +227,8 @@ export function applyPhotoWatermark(
     }
 
     if (settings.showCoordinates || settings.showLocationName) {
-      ctx.fillStyle = 'rgba(248,250,252,0.72)';
-      ctx.font = `500 ${Math.round(subSize * 0.92)}px ui-monospace, SFMono-Regular, monospace`;
+      ctx.fillStyle = 'rgba(248,250,252,0.75)';
+      ctx.font = `500 ${Math.round(subSize * 0.92)}px "Be Vietnam Pro", -apple-system, sans-serif`;
       ctx.textBaseline = 'top';
       const locLine = [
         settings.showLocationName ? geo.locationLabel : '',
@@ -153,7 +242,6 @@ export function applyPhotoWatermark(
     return out;
   }
 
-  // Overlay styles: 'minimal-hud' or 'film-frame'
   const out = document.createElement('canvas');
   out.width = w;
   out.height = h;
@@ -161,36 +249,38 @@ export function applyPhotoWatermark(
   if (!ctx) return sourceCanvas;
   ctx.drawImage(sourceCanvas, 0, 0);
 
+  // Chèn Logo, Tên dự án & Ghi chú ở góc trên phải
+  drawBrandingWatermark(ctx, w, h, settings);
+
   const pad = Math.round(w * 0.036);
   const fontSize = Math.max(12, Math.round(w * 0.025));
 
   if (settings.style === 'film-frame') {
-    // Classic analog amber-orange quartz date & GPS stamp in bottom-right
     ctx.save();
     ctx.textAlign = 'right';
     ctx.textBaseline = 'bottom';
     ctx.shadowColor = 'rgba(255, 115, 0, 0.72)';
     ctx.shadowBlur = 10;
     ctx.fillStyle = '#ff9838';
-    ctx.font = `700 ${Math.round(fontSize * 1.12)}px ui-monospace, SFMono-Regular, monospace`;
+    ctx.font = `700 ${Math.round(fontSize * 1.1)}px "JetBrains Mono", ui-monospace, monospace`;
 
     let y = h - pad;
     if (settings.showCoordinates) {
       ctx.fillText(coords, w - pad, y);
-      y -= Math.round(fontSize * 1.35);
+      y -= Math.round(fontSize * 1.38);
     }
     if (settings.showDateTime) {
       ctx.fillText(`${dt.dateStr}  ${dt.timeStr}`, w - pad, y);
-      y -= Math.round(fontSize * 1.35);
+      y -= Math.round(fontSize * 1.38);
     }
     if (settings.showLocationName) {
-      ctx.font = `600 ${Math.round(fontSize * 0.92)}px -apple-system, sans-serif`;
+      ctx.font = `600 ${Math.round(fontSize * 0.92)}px "Be Vietnam Pro", -apple-system, sans-serif`;
       ctx.fillText(geo.locationLabel, w - pad, y);
     }
     if (settings.showProfileBadge || settings.showDeviceName) {
       ctx.textAlign = 'left';
       ctx.fillStyle = 'rgba(255, 178, 92, 0.92)';
-      ctx.font = `700 ${Math.round(fontSize * 0.95)}px "JetBrains Mono", ui-monospace, monospace`;
+      ctx.font = `700 ${Math.round(fontSize * 0.94)}px "JetBrains Mono", ui-monospace, monospace`;
       const devLabel =
         settings.showDeviceName && settings.customDeviceName.trim()
           ? `${settings.customDeviceName.trim()} // `
@@ -201,7 +291,7 @@ export function applyPhotoWatermark(
     return out;
   }
 
-  // Default: minimal-hud translucent dark glass pill at bottom-left
+  // Khung kính mờ mặc định ở góc dưới trái
   const lines: string[] = [];
   if (settings.showDeviceName && settings.customDeviceName.trim()) {
     lines.push(`📷 ${settings.customDeviceName.trim()}`);
@@ -245,7 +335,7 @@ export function applyPhotoWatermark(
   ctx.textAlign = 'left';
   ctx.textBaseline = 'top';
   lines.forEach((line, idx) => {
-    ctx.fillStyle = idx === 0 ? '#f5b82e' : idx === lines.length - 1 ? 'rgba(255,255,255,0.75)' : '#f8fafc';
+    ctx.fillStyle = idx === 0 ? '#f5b82e' : idx === lines.length - 1 ? 'rgba(255,255,255,0.78)' : '#f8fafc';
     ctx.fillText(line, boxX + boxPadX, boxY + boxPadY + idx * lineH);
   });
   ctx.restore();

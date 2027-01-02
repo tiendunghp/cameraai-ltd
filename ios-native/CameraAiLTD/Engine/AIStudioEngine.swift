@@ -282,6 +282,242 @@ final class AIStudioEngine {
         return UIImage(cgImage: cg, scale: 1.0, orientation: .up)
     }
 
+    /// Mở rộng khung hình AI lấy các mảng điểm tương đồng từ viền ảnh gốc đắp nối liền mạch ra ngoài.
+    func expandImageSimilarity(image: UIImage, expandRatio: CGFloat = 0.14) -> UIImage {
+        let upright = image.normalizedUp()
+        guard let cg = upright.cgImage else { return upright }
+        let origW = CGFloat(cg.width)
+        let origH = CGFloat(cg.height)
+        let padX = floor(origW * expandRatio)
+        let padY = floor(origH * expandRatio)
+        let outW = origW + padX * 2
+        let outH = origH + padY * 2
+
+        let format = UIGraphicsImageRendererFormat()
+        format.scale = 1.0
+        format.opaque = true
+        let renderer = UIGraphicsImageRenderer(size: CGSize(width: outW, height: outH), format: format)
+
+        return renderer.image { ctx in
+            let c = ctx.cgContext
+            // Nền ảnh gốc phóng mềm phía sau
+            upright.draw(in: CGRect(x: 0, y: 0, width: outW, height: outH))
+
+            // Đắp mảng tương đồng viền trái/phải/trên/dưới bằng gương đối xứng mượt (exemplar strip mirroring)
+            let stripW = min(padX, origW * 0.25)
+            let stripH = min(padY, origH * 0.25)
+
+            if let leftCrop = cg.cropping(to: CGRect(x: 0, y: 0, width: stripW, height: origH)) {
+                c.saveGState()
+                c.translateBy(x: padX, y: padY)
+                c.scaleBy(x: -1, y: 1)
+                UIImage(cgImage: leftCrop).draw(in: CGRect(x: 0, y: 0, width: padX, height: origH))
+                c.restoreGState()
+            }
+            if let rightCrop = cg.cropping(to: CGRect(x: origW - stripW, y: 0, width: stripW, height: origH)) {
+                c.saveGState()
+                c.translateBy(x: padX + origW + padX, y: padY)
+                c.scaleBy(x: -1, y: 1)
+                UIImage(cgImage: rightCrop).draw(in: CGRect(x: 0, y: 0, width: padX, height: origH))
+                c.restoreGState()
+            }
+            if let topCrop = cg.cropping(to: CGRect(x: 0, y: 0, width: origW, height: stripH)) {
+                c.saveGState()
+                c.translateBy(x: padX, y: padY)
+                c.scaleBy(x: 1, y: -1)
+                UIImage(cgImage: topCrop).draw(in: CGRect(x: 0, y: 0, width: origW, height: padY))
+                c.restoreGState()
+            }
+            if let bottomCrop = cg.cropping(to: CGRect(x: 0, y: origH - stripH, width: origW, height: stripH)) {
+                c.saveGState()
+                c.translateBy(x: padX, y: padY + origH + padY)
+                c.scaleBy(x: 1, y: -1)
+                UIImage(cgImage: bottomCrop).draw(in: CGRect(x: 0, y: 0, width: origW, height: padY))
+                c.restoreGState()
+            }
+
+            // Vẽ ảnh gốc sắc nét ở trung tâm
+            upright.draw(in: CGRect(x: padX, y: padY, width: origW, height: origH))
+        }
+    }
+
+    /// Thêm vật thể bằng câu lệnh hoặc giọng nói tiếng Việt trực tiếp lên ảnh.
+    func addObjectToImage(image: UIImage, command: String) -> (UIImage, String) {
+        let upright = image.normalizedUp()
+        let size = CGSize(width: upright.size.width * upright.scale, height: upright.size.height * upright.scale)
+        guard size.width > 0, size.height > 0 else { return (upright, "Không thể thêm vật thể") }
+
+        let low = command.lowercased()
+        let format = UIGraphicsImageRendererFormat()
+        format.scale = 1.0
+        format.opaque = true
+        let renderer = UIGraphicsImageRenderer(size: size, format: format)
+
+        var label = "Ánh sáng & hiệu ứng AI"
+        let out = renderer.image { ctx in
+            upright.draw(in: CGRect(origin: .zero, size: size))
+            let cg = ctx.cgContext
+
+            if low.contains("tuyết") || low.contains("snow") || low.contains("đông") {
+                label = "Tuyết rơi mùa đông"
+                for i in 0..<85 {
+                    let x = CGFloat((i * 73 + 19) % 1000) / 1000.0 * size.width
+                    let y = CGFloat((i * 137 + 41) % 1000) / 1000.0 * size.height
+                    let r = CGFloat(2 + (i % 7)) * (size.width / 800.0)
+                    cg.setFillColor(UIColor.white.withAlphaComponent(CGFloat(0.45 + Double(i % 5) * 0.1)).cgColor)
+                    cg.fillEllipse(in: CGRect(x: x - r, y: y - r, width: r * 2, height: r * 2))
+                }
+            } else if low.contains("trăng") || low.contains("moon") {
+                label = "Trăng tròn sáng dịu"
+                let cx = size.width * 0.76
+                let cy = size.height * 0.2
+                let r = min(size.width, size.height) * 0.075
+                cg.setFillColor(UIColor(red: 1, green: 0.96, blue: 0.85, alpha: 0.22).cgColor)
+                cg.fillEllipse(in: CGRect(x: cx - r * 2.2, y: cy - r * 2.2, width: r * 4.4, height: r * 4.4))
+                cg.setFillColor(UIColor(red: 1, green: 0.98, blue: 0.9, alpha: 0.92).cgColor)
+                cg.fillEllipse(in: CGRect(x: cx - r, y: cy - r, width: r * 2, height: r * 2))
+            } else if low.contains("đèn lồng") || low.contains("lantern") {
+                label = "Đèn lồng ấm áp"
+                let spots: [(CGFloat, CGFloat)] = [(0.2, 0.24), (0.52, 0.18), (0.78, 0.26), (0.35, 0.32)]
+                for (fx, fy) in spots {
+                    let cx = size.width * fx
+                    let cy = size.height * fy
+                    let r = min(size.width, size.height) * 0.036
+                    cg.setFillColor(UIColor(red: 1, green: 0.55, blue: 0.12, alpha: 0.32).cgColor)
+                    cg.fillEllipse(in: CGRect(x: cx - r * 2, y: cy - r * 2, width: r * 4, height: r * 4))
+                    cg.setFillColor(UIColor(red: 0.98, green: 0.36, blue: 0.15, alpha: 0.9).cgColor)
+                    cg.fillEllipse(in: CGRect(x: cx - r * 0.75, y: cy - r, width: r * 1.5, height: r * 2))
+                }
+            } else if low.contains("nắng") || low.contains("mặt trời") || low.contains("flare") {
+                label = "Tia nắng & lens flare"
+                let cx = size.width * 0.82
+                let cy = size.height * 0.18
+                let maxR = min(size.width, size.height) * 0.42
+                cg.setFillColor(UIColor(red: 1, green: 0.86, blue: 0.55, alpha: 0.28).cgColor)
+                cg.fillEllipse(in: CGRect(x: cx - maxR, y: cy - maxR, width: maxR * 2, height: maxR * 2))
+                cg.setFillColor(UIColor(red: 1, green: 0.95, blue: 0.8, alpha: 0.65).cgColor)
+                cg.fillEllipse(in: CGRect(x: cx - maxR * 0.2, y: cy - maxR * 0.2, width: maxR * 0.4, height: maxR * 0.4))
+            } else {
+                // Mặc định: hoa anh đào / hoa rơi lãng mạn
+                label = low.contains("lá") || low.contains("thu") ? "Lá phong thu rơi" : "Hoa anh đào bay"
+                let isAutumn = low.contains("lá") || low.contains("thu")
+                for i in 0..<48 {
+                    let x = CGFloat((i * 89 + 23) % 1000) / 1000.0 * size.width
+                    let y = CGFloat((i * 151 + 17) % 1000) / 1000.0 * size.height
+                    let rx = CGFloat(6 + (i % 8)) * (size.width / 800.0)
+                    let ry = rx * 0.58
+                    let col = isAutumn
+                        ? UIColor(red: 0.94, green: 0.36, blue: 0.14, alpha: 0.82)
+                        : UIColor(red: 1.0, green: 0.72, blue: 0.82, alpha: 0.84)
+                    cg.saveGState()
+                    cg.translateBy(x: x, y: y)
+                    cg.rotate(by: CGFloat(i) * 0.55)
+                    cg.setFillColor(col.cgColor)
+                    cg.fillEllipse(in: CGRect(x: -rx, y: -ry, width: rx * 2, height: ry * 2))
+                    cg.restoreGState()
+                }
+            }
+        }
+        return (out, "Đã thêm: \(label)")
+    }
+
+    /// Áp hiệu ứng Xóa phông Bokeh đa sắc / Tia ống kính & 4 Mùa AI trực tiếp vào ảnh chụp.
+    func applyLiveCameraEffects(
+        image: UIImage,
+        season: SeasonEffectOption,
+        bokehStyle: BokehStyleOption?,
+        aperture: Double
+    ) -> UIImage {
+        var working = image.normalizedUp()
+        let size = CGSize(width: working.size.width * working.scale, height: working.size.height * working.scale)
+        guard size.width > 0, size.height > 0 else { return working }
+
+        if let bokeh = bokehStyle, let ci = CIImage(image: working) {
+            let blurRadius = max(2.0, (5.0 - aperture) * 3.2)
+            let blur = CIFilter.gaussianBlur()
+            blur.inputImage = ci.clampedToExtent()
+            blur.radius = Float(blurRadius)
+            if let blurred = blur.outputImage?.cropped(to: ci.extent) {
+                let mask = CIFilter.radialGradient()
+                mask.center = CGPoint(x: ci.extent.midX, y: ci.extent.midY * 1.06)
+                mask.radius0 = Float(min(ci.extent.width, ci.extent.height) * 0.28)
+                mask.radius1 = Float(max(ci.extent.width, ci.extent.height) * 0.6)
+                mask.color0 = CIColor(red: 1, green: 1, blue: 1, alpha: 1)
+                mask.color1 = CIColor(red: 0, green: 0, blue: 0, alpha: 1)
+                if let maskImg = mask.outputImage?.cropped(to: ci.extent) {
+                    let blend = CIFilter.blendWithMask()
+                    blend.inputImage = ci
+                    blend.backgroundImage = blurred
+                    blend.maskImage = maskImg
+                    if let outCI = blend.outputImage?.cropped(to: ci.extent),
+                       let cg = ciContext.createCGImage(outCI, from: ci.extent) {
+                        working = UIImage(cgImage: cg, scale: 1.0, orientation: .up)
+                    }
+                }
+            }
+
+            // Vẽ đốm bokeh đa sắc hoặc tia ống kính cao cấp ở vùng hậu cảnh
+            let format = UIGraphicsImageRendererFormat()
+            format.scale = 1.0
+            format.opaque = true
+            let renderer = UIGraphicsImageRenderer(size: size, format: format)
+            working = renderer.image { ctx in
+                working.draw(in: CGRect(origin: .zero, size: size))
+                let cg = ctx.cgContext
+                let colors: [UIColor] = bokeh == .rainbow
+                    ? [.systemPink, .systemYellow, .systemCyan, .systemPurple, .systemOrange]
+                    : [UIColor(red: 1, green: 0.94, blue: 0.8, alpha: 1), UIColor(red: 0.8, green: 0.9, blue: 1, alpha: 1)]
+
+                for i in 0..<24 {
+                    let angle = CGFloat(i) * 0.92
+                    let dist = 0.36 + CGFloat(i % 5) * 0.09
+                    let cx = size.width * (0.5 + cos(angle) * dist)
+                    let cy = size.height * (0.5 + sin(angle) * dist)
+                    let r = min(size.width, size.height) * CGFloat(0.018 + Double(i % 4) * 0.01)
+                    let col = colors[i % colors.count]
+
+                    if bokeh == .anamorphic {
+                        cg.setFillColor(UIColor.cyan.withAlphaComponent(0.28).cgColor)
+                        cg.fill(CGRect(x: cx - r * 3.8, y: cy - r * 0.16, width: r * 7.6, height: r * 0.32))
+                    } else if bokeh == .starburst {
+                        cg.saveGState()
+                        cg.translateBy(x: cx, y: cy)
+                        cg.setStrokeColor(col.withAlphaComponent(0.45).cgColor)
+                        cg.setLineWidth(max(1.5, r * 0.12))
+                        for s in 0..<6 {
+                            let sa = CGFloat(s) * (.pi / 3.0)
+                            cg.move(to: CGPoint(x: -cos(sa) * r * 1.4, y: -sin(sa) * r * 1.4))
+                            cg.addLine(to: CGPoint(x: cos(sa) * r * 1.4, y: sin(sa) * r * 1.4))
+                        }
+                        cg.strokePath()
+                        cg.restoreGState()
+                    } else {
+                        cg.setFillColor(col.withAlphaComponent(0.22).cgColor)
+                        cg.fillEllipse(in: CGRect(x: cx - r, y: cy - r, width: r * 2, height: r * 2))
+                        cg.setStrokeColor(col.withAlphaComponent(0.35).cgColor)
+                        cg.setLineWidth(1.5)
+                        cg.strokeEllipse(in: CGRect(x: cx - r, y: cy - r, width: r * 2, height: r * 2))
+                    }
+                }
+            }
+        }
+
+        if season != .none {
+            let cmd: String
+            switch season {
+            case .spring: cmd = "hoa anh đào"
+            case .summer: cmd = "tia nắng"
+            case .autumn: cmd = "lá phong thu"
+            case .winter: cmd = "tuyết rơi đông"
+            case .none: cmd = ""
+            }
+            if !cmd.isEmpty {
+                working = addObjectToImage(image: working, command: cmd).0
+            }
+        }
+        return working
+    }
+
     /// Gọi Google Gemini Vision / ChatGPT Vision (hoặc AI cục bộ) để Retouch ảnh theo prompt tiếng Việt
     func executeAIRetouch(
         prompt: String,

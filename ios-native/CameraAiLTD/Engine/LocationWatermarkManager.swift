@@ -173,27 +173,36 @@ final class LocationWatermarkManager: NSObject, ObservableObject, CLLocationMana
             let activeLocation = effectiveLocationName(config: config)
             let activeCoords = effectiveCoordinates(config: config)
             let deviceTitle = config.customDeviceName.trimmingCharacters(in: .whitespaces).isEmpty
-                ? "CameraAi.LTD"
+                ? "iPhone 20 Pro Max"
                 : config.customDeviceName.trimmingCharacters(in: .whitespaces)
+            let projectTrimmed = config.projectName.trimmingCharacters(in: .whitespaces)
+            let noteTrimmed = config.customNote.trimmingCharacters(in: .whitespaces)
 
             if isLeicaBar {
                 cg.setFillColor(UIColor(red: 0.04, green: 0.04, blue: 0.05, alpha: 1).cgColor)
                 cg.fill(CGRect(x: 0, y: size.height, width: size.width, height: barHeight))
 
                 let titleAttrs: [NSAttributedString.Key: Any] = [
-                    .font: UIFont.systemFont(ofSize: fontSize * 1.15, weight: .bold),
+                    .font: UIFont.systemFont(ofSize: fontSize * 1.12, weight: .bold),
                     .foregroundColor: UIColor.white
                 ]
                 let subAttrs: [NSAttributedString.Key: Any] = [
-                    .font: UIFont.monospacedSystemFont(ofSize: fontSize * 0.78, weight: .semibold),
+                    .font: UIFont.monospacedSystemFont(ofSize: fontSize * 0.76, weight: .semibold),
                     .foregroundColor: UIColor(red: 0.96, green: 0.72, blue: 0.18, alpha: 1)
                 ]
-                (config.showDeviceName ? "\(deviceTitle) • CameraAi.LTD" : "CameraAi.LTD").draw(
-                    at: CGPoint(x: pad, y: size.height + barHeight * 0.2),
+                let headerTitle = (config.showProjectName && !projectTrimmed.isEmpty)
+                    ? "\(projectTrimmed) • \(deviceTitle)"
+                    : (config.showDeviceName ? "\(deviceTitle) • CameraAi.LTD" : "CameraAi.LTD")
+                headerTitle.draw(
+                    at: CGPoint(x: pad, y: size.height + barHeight * 0.18),
                     withAttributes: titleAttrs
                 )
-                if config.showProfileBadge {
-                    "\(profile.brand.rawValue.uppercased()) • \(profile.name)".draw(
+                var subLeft = config.showProfileBadge ? "\(profile.brand.rawValue.uppercased()) • \(profile.name)" : ""
+                if config.showNote && !noteTrimmed.isEmpty {
+                    subLeft = subLeft.isEmpty ? "📝 \(noteTrimmed)" : "\(subLeft)  •  \(noteTrimmed)"
+                }
+                if !subLeft.isEmpty {
+                    subLeft.draw(
                         at: CGPoint(x: pad, y: size.height + barHeight * 0.54),
                         withAttributes: subAttrs
                     )
@@ -225,7 +234,9 @@ final class LocationWatermarkManager: NSObject, ObservableObject, CLLocationMana
                 }
             } else {
                 var lines: [String] = []
+                if config.showProjectName && !projectTrimmed.isEmpty { lines.append("✦ \(projectTrimmed)") }
                 if config.showDeviceName { lines.append("📷 \(deviceTitle)") }
+                if config.showNote && !noteTrimmed.isEmpty { lines.append("📝 \(noteTrimmed)") }
                 if config.showDateTime { lines.append(activeDateTime) }
                 if config.showLocationName { lines.append(activeLocation) }
                 if config.showCoordinates { lines.append("GPS \(activeCoords)") }

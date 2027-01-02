@@ -106,7 +106,15 @@ struct SettingsView: View {
                     if app.watermark.enabled {
                         Toggle("Hiển thị tên thiết bị chụp", isOn: $app.watermark.showDeviceName)
                         if app.watermark.showDeviceName {
-                            TextField("Tên thiết bị (VD: iPhone 11 Pro Max)", text: $app.watermark.customDeviceName)
+                            TextField("Tên thiết bị (VD: iPhone 20 Pro Max)", text: $app.watermark.customDeviceName)
+                        }
+                        Toggle("Hiển thị tên dự án (Watermark)", isOn: $app.watermark.showProjectName)
+                        if app.watermark.showProjectName {
+                            TextField("Tên dự án (VD: Dự án Hà Nội 2026)", text: $app.watermark.projectName)
+                        }
+                        Toggle("Hiển thị ghi chú trực tiếp", isOn: $app.watermark.showNote)
+                        if app.watermark.showNote {
+                            TextField("Ghi chú lên ảnh/video...", text: $app.watermark.customNote)
                         }
                         Toggle("Tùy chỉnh thủ công vị trí, tọa độ & giờ", isOn: $app.watermark.useCustomStamp)
                         if app.watermark.useCustomStamp {
@@ -153,7 +161,7 @@ struct SettingsView: View {
                     Text(AdaptiveDeviceEngine.shared.tierDescription)
                         .font(.footnote)
                         .foregroundColor(.secondary)
-                    Text("Phiên bản: CameraAi.LTD v1.1.0")
+                    Text("Phiên bản: CameraAi.LTD v1.3.0")
                         .font(.caption)
                         .foregroundColor(.secondary)
                 }

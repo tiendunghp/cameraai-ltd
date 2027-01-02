@@ -170,6 +170,13 @@ struct AIStudioEditorView: View {
                             magicButton("Tự động tối ưu", icon: "wand.and.stars") {
                                 runAutoEnhance()
                             }
+                            magicButton("Mở rộng AI", icon: "arrow.up.left.and.arrow.down.right") {
+                                runAIExpand()
+                            }
+                            magicButton("Thêm vật thể", icon: "plus.circle.fill") {
+                                let cmd = promptText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? "hoa anh đào bay" : promptText
+                                runAddObject(command: cmd)
+                            }
                             magicButton("Đánh sáng 3D", icon: "sun.max.fill", active: editState.relightEnabled) {
                                 editState.relightEnabled.toggle()
                                 scheduleRecompute()
@@ -424,6 +431,41 @@ struct AIStudioEditorView: View {
                 self.previewWorking = enhancedPreview
                 self.scheduleRecompute(immediate: true)
                 self.statusBanner = "Đã tự động tối ưu ánh sáng & màu"
+                HapticsManager.shared.aiSuccess(enabled: self.app.hapticsEnabled)
+            }
+        }
+    }
+
+    private func runAIExpand() {
+        let baseFull = fullResWorking
+        let basePreview = previewWorking
+        statusBanner = "AI đang tìm điểm tương đồng đắp mở rộng..."
+        Task.detached(priority: .userInitiated) {
+            let expFull = AIStudioEngine.shared.expandImageSimilarity(image: baseFull)
+            let expPreview = AIStudioEngine.shared.expandImageSimilarity(image: basePreview)
+            await MainActor.run {
+                self.fullResWorking = expFull
+                self.previewWorking = expPreview
+                self.scheduleRecompute(immediate: true)
+                self.statusBanner = "Đã mở rộng vùng ảnh bằng điểm tương đồng"
+                HapticsManager.shared.aiSuccess(enabled: self.app.hapticsEnabled)
+            }
+        }
+    }
+
+    private func runAddObject(command: String) {
+        let baseFull = fullResWorking
+        let basePreview = previewWorking
+        statusBanner = "AI đang thêm vật thể..."
+        Task.detached(priority: .userInitiated) {
+            let (fullOut, msg) = AIStudioEngine.shared.addObjectToImage(image: baseFull, command: command)
+            let (prevOut, _) = AIStudioEngine.shared.addObjectToImage(image: basePreview, command: command)
+            await MainActor.run {
+                self.fullResWorking = fullOut
+                self.previewWorking = prevOut
+                self.promptText = ""
+                self.scheduleRecompute(immediate: true)
+                self.statusBanner = msg
                 HapticsManager.shared.aiSuccess(enabled: self.app.hapticsEnabled)
             }
         }
