@@ -12,7 +12,7 @@ enum CameraBrand: String, CaseIterable, Identifiable, Codable {
     var id: String { rawValue }
 }
 
-/// GPU-aligned uniform struct matching Shaders.metal `ColorGradeUniforms`
+/// GPU-aligned uniform struct matching Shaders.metal `ColorGradeUniforms` (144 bytes, zero implicit padding)
 struct ColorGradeUniforms {
     var exposure: Float
     var contrast: Float
@@ -30,13 +30,14 @@ struct ColorGradeUniforms {
     var intensity: Float
     var focusPeaking: Float
     var time: Float
-    var shadowTint: SIMD3<Float>
-    var highlightTint: SIMD3<Float>
-    var channelGain: SIMD3<Float>
-    var relightEnabled: Float
+    var shadowTint: SIMD4<Float>
+    var highlightTint: SIMD4<Float>
+    var channelGain: SIMD4<Float>
+    /// x = enabled (0/1), y = intensity, z = warmth, w = reserved
+    var relightParams: SIMD4<Float>
     var relightPos: SIMD2<Float>
-    var relightIntensity: Float
-    var relightWarmth: Float
+    /// Aspect-fill UV crop scale computed per drawable size
+    var uvScale: SIMD2<Float>
 }
 
 struct FilmProfile: Identifiable, Hashable {
@@ -72,7 +73,8 @@ struct FilmProfile: Identifiable, Hashable {
         relightEnabled: Bool = false,
         relightPos: SIMD2<Float> = SIMD2<Float>(0.35, 0.3),
         relightIntensity: Float = 0.6,
-        relightWarmth: Float = 0.3
+        relightWarmth: Float = 0.3,
+        uvScale: SIMD2<Float> = SIMD2<Float>(1.0, 1.0)
     ) -> ColorGradeUniforms {
         let wbOffset = (wbKelvin - 5500.0) / 2800.0
         return ColorGradeUniforms(
@@ -92,13 +94,12 @@ struct FilmProfile: Identifiable, Hashable {
             intensity: intensity,
             focusPeaking: focusPeaking ? 1.0 : 0.0,
             time: time,
-            shadowTint: shadowTint,
-            highlightTint: highlightTint,
-            channelGain: channelGain,
-            relightEnabled: relightEnabled ? 1.0 : 0.0,
+            shadowTint: SIMD4<Float>(shadowTint, 0),
+            highlightTint: SIMD4<Float>(highlightTint, 0),
+            channelGain: SIMD4<Float>(channelGain, 1),
+            relightParams: SIMD4<Float>(relightEnabled ? 1.0 : 0.0, relightIntensity, relightWarmth, 0),
             relightPos: relightPos,
-            relightIntensity: relightIntensity,
-            relightWarmth: relightWarmth
+            uvScale: uvScale
         )
     }
 

@@ -12,12 +12,21 @@ enum CameraMode: String, CaseIterable, Identifiable {
     var id: String { rawValue }
 }
 
-enum AspectRatioOption: String, CaseIterable, Identifiable {
+enum AspectRatioOption: String, CaseIterable, Identifiable, Codable {
     case fourThree = "3:4"
-    case sixteenNine = "16:9"
+    case sixteenNine = "9:16"
     case square = "1:1"
 
     var id: String { rawValue }
+
+    /// Portrait width / height ratio for viewfinder framing and still cropping
+    var portraitRatio: CGFloat {
+        switch self {
+        case .fourThree: return 3.0 / 4.0
+        case .sixteenNine: return 9.0 / 16.0
+        case .square: return 1.0
+        }
+    }
 }
 
 enum WatermarkStyle: String, CaseIterable, Identifiable, Codable {
@@ -55,7 +64,7 @@ struct AIRetouchPromptPreset: Identifiable {
     let prompt: String
 }
 
-struct WatermarkConfig: Codable {
+struct WatermarkConfig: Codable, Equatable {
     var enabled: Bool = true
     var showCoordinates: Bool = true
     var showLocationName: Bool = true
@@ -66,7 +75,9 @@ struct WatermarkConfig: Codable {
 
 struct CapturedPhotoItem: Identifiable {
     let id = UUID()
+    /// Displayed/exported image (graded + optional watermark)
     var image: UIImage
+    /// Clean un-watermarked original photo (upright orientation) for non-destructive re-editing & Before/After compare
     let originalImage: UIImage
     let createdAt: Date
     let profile: FilmProfile
@@ -79,7 +90,7 @@ struct CapturedPhotoItem: Identifiable {
     var isBestShot: Bool
 }
 
-struct AIStudioEditState {
+struct AIStudioEditState: Equatable {
     var exposure: Double = 0
     var contrast: Double = 0
     var highlights: Double = 0
@@ -101,18 +112,144 @@ struct AIStudioEditState {
 
 @MainActor
 final class AppCoordinator: ObservableObject {
-    @Published var leftHanded: Bool = false
-    @Published var hapticsEnabled: Bool = true
-    @Published var aiCompositionEnabled: Bool = true
-    @Published var showHistogram: Bool = true
-    @Published var audioFocusEnabled: Bool = true
-    @Published var watermark: WatermarkConfig = WatermarkConfig()
-    @Published var aiProvider: AIProviderChoice = .local
-    @Published var geminiApiKey: String = ""
-    @Published var openaiApiKey: String = ""
-    @Published var enableDirectImageGen: Bool = false
+    private enum StorageKey {
+        static let leftHanded = "cameraai.leftHanded"
+        static let hapticsEnabled = "cameraai.hapticsEnabled"
+        static let aiCompositionEnabled = "cameraai.aiCompositionEnabled"
+        static let showHistogram = "cameraai.showHistogram"
+        static let audioFocusEnabled = "cameraai.audioFocusEnabled"
+        static let watermark = "cameraai.watermark"
+        static let aiProvider = "cameraai.aiProvider"
+        static let geminiApiKey = "cameraai.geminiApiKey"
+        static let openaiApiKey = "cameraai.openaiApiKey"
+        static let enableDirectImageGen = "cameraai.enableDirectImageGen"
+    }
+
+    private let defaults: UserDefaults
+
+    @Published var leftHanded: Bool {
+        didSet { defaults.set(leftHanded, forKey: StorageKey.leftHanded) }
+    }
+    @Published var hapticsEnabled: Bool {
+        didSet { defaults.set(hapticsEnabled, forKey: StorageKey.hapticsEnabled) }
+    }
+    @Published var aiCompositionEnabled: Bool {
+        didSet { defaults.set(aiCompositionEnabled, forKey: StorageKey.aiCompositionEnabled) }
+    }
+    @Published var showHistogram: Bool {
+        didSet { defaults.set(showHistogram, forKey: StorageKey.showHistogram) }
+    }
+    @Published var audioFocusEnabled: Bool {
+        didSet { defaults.set(audioFocusEnabled, forKey: StorageKey.audioFocusEnabled) }
+    }
+    @Published var watermark: WatermarkConfig {
+        didSet {
+            if let data = try? JSONEncoder().encode(watermark) {
+                defaults.set(data, forKey: StorageKey.watermark)
+            }
+        }
+    }
+    @Published var aiProvider: AIProviderChoice {
+        didSet { defaults.set(aiProvider.rawValue, forKey: StorageKey.aiProvider) }
+    }
+    @Published var geminiApiKey: String {
+        didSet { defaults.set(geminiApiKey, forKey: StorageKey.geminiApiKey) }
+    }
+    @Published var openaiApiKey: String {
+        didSet { defaults.set(openaiApiKey, forKey: StorageKey.openaiApiKey) }
+    }
+    @Published var enableDirectImageGen: Bool {
+        didSet { defaults.set(enableDirectImageGen, forKey: StorageKey.enableDirectImageGen) }
+    }
+
     @Published var capturedItems: [CapturedPhotoItem] = []
     @Published var activeEditingItem: CapturedPhotoItem?
     @Published var showSmartRoll: Bool = false
     @Published var showSettings: Bool = false
+
+    init(defaults: UserDefaults = .standard) {
+        self.defaults = defaults
+        self.leftHanded = defaults.object(forKey: StorageKey.leftHanded) as? Bool ?? false
+        self.hapticsEnabled = defaults.object(forKey: StorageKey.hapticsEnabled) as? Bool ?? true
+        self.aiCompositionEnabled = defaults.object(forKey: StorageKey.aiCompositionEnabled) as? Bool ?? true
+        self.showHistogram = defaults.object(forKey: StorageKey.showHistogram) as? Bool ?? true
+        self.audioFocusEnabled = defaults.object(forKey: StorageKey.audioFocusEnabled) as? Bool ?? true
+
+        if let data = defaults.data(forKey: StorageKey.watermark),
+           let decoded = try? JSONDecoder().decode(WatermarkConfig.self, from: data) {
+            self.watermark = decoded
+        } else {
+            self.watermark = WatermarkConfig()
+        }
+
+        if let raw = defaults.string(forKey: StorageKey.aiProvider),
+           let provider = AIProviderChoice(rawValue: raw) {
+            self.aiProvider = provider
+        } else {
+            self.aiProvider = .local
+        }
+
+        self.geminiApiKey = defaults.string(forKey: StorageKey.geminiApiKey) ?? ""
+        self.openaiApiKey = defaults.string(forKey: StorageKey.openaiApiKey) ?? ""
+        self.enableDirectImageGen = defaults.object(forKey: StorageKey.enableDirectImageGen) as? Bool ?? false
+    }
+}
+
+extension UIImage {
+    /// Redraws the image into `.up` orientation so CoreImage, Metal, and CoreGraphics coordinates always match.
+    func normalizedUp() -> UIImage {
+        guard imageOrientation != .up else { return self }
+        let format = UIGraphicsImageRendererFormat()
+        format.scale = 1.0
+        format.opaque = true
+        let pixelSize = CGSize(width: size.width * scale, height: size.height * scale)
+        let renderer = UIGraphicsImageRenderer(size: pixelSize, format: format)
+        return renderer.image { _ in
+            draw(in: CGRect(origin: .zero, size: pixelSize))
+        }
+    }
+
+    /// Center-crops an upright image to match the requested portrait aspect ratio.
+    func cropped(to aspectRatio: AspectRatioOption) -> UIImage {
+        let up = normalizedUp()
+        guard let cg = up.cgImage else { return up }
+        let width = CGFloat(cg.width)
+        let height = CGFloat(cg.height)
+        guard width > 0, height > 0 else { return up }
+
+        let targetRatio = aspectRatio.portraitRatio
+        let currentRatio = width / height
+        if abs(currentRatio - targetRatio) < 0.01 { return up }
+
+        let cropRect: CGRect
+        if currentRatio > targetRatio {
+            let newW = floor(height * targetRatio)
+            cropRect = CGRect(x: floor((width - newW) / 2.0), y: 0, width: newW, height: height)
+        } else {
+            let newH = floor(width / targetRatio)
+            cropRect = CGRect(x: 0, y: floor((height - newH) / 2.0), width: width, height: newH)
+        }
+
+        guard let croppedCG = cg.cropping(to: cropRect) else { return up }
+        return UIImage(cgImage: croppedCG, scale: 1.0, orientation: .up)
+    }
+
+    /// Downscales an image while preserving aspect ratio for smooth interactive AI Studio previewing.
+    func resized(maxDimension: CGFloat) -> UIImage {
+        let up = normalizedUp()
+        let pixelW = up.size.width * up.scale
+        let pixelH = up.size.height * up.scale
+        let longest = max(pixelW, pixelH)
+        guard longest > maxDimension, longest > 0 else { return up }
+
+        let ratio = maxDimension / longest
+        let targetSize = CGSize(width: floor(pixelW * ratio), height: floor(pixelH * ratio))
+        let format = UIGraphicsImageRendererFormat()
+        format.scale = 1.0
+        format.opaque = true
+        let renderer = UIGraphicsImageRenderer(size: targetSize, format: format)
+        return renderer.image { _ in
+            up.draw(in: CGRect(origin: .zero, size: targetSize))
+        }
+    }
 }

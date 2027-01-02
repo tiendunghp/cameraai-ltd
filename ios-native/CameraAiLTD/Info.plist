@@ -13,23 +13,26 @@
     <key>CFBundleInfoDictionaryVersion</key>
     <string>6.0</string>
     <key>CFBundleName</key>
-    <string>CameraAi.LTD</string>
+    <string>$(PRODUCT_NAME)</string>
     <key>CFBundlePackageType</key>
     <string>APPL</string>
     <key>CFBundleShortVersionString</key>
-    <string>1.0.0</string>
+    <string>$(MARKETING_VERSION)</string>
     <key>CFBundleVersion</key>
-    <string>1</string>
+    <string>$(CURRENT_PROJECT_VERSION)</string>
+    <key>LSRequiresIPhoneOS</key>
+    <true/>
+    <key>UIRequiredDeviceCapabilities</key>
+    <array>
+        <string>arm64</string>
+    </array>
     <key>UIApplicationSceneManifest</key>
     <dict>
         <key>UIApplicationSupportsMultipleScenes</key>
         <false/>
     </dict>
     <key>UILaunchScreen</key>
-    <dict>
-        <key>UIColorName</key>
-        <string></string>
-    </dict>
+    <dict/>
     <key>UIStatusBarStyle</key>
     <string>UIStatusBarStyleLightContent</string>
     <key>UISupportedInterfaceOrientations</key>
@@ -37,18 +40,18 @@
         <string>UIInterfaceOrientationPortrait</string>
     </array>
     <key>NSCameraUsageDescription</key>
-    <string>CameraAi.LTD cần quyền truy cập Camera để chụp ảnh ProRAW/Natural Look, quay Apple Log và hiển thị giả lập màu Fujifilm/Canon/Sony/Nikon trực tiếp.</string>
+    <string>CameraAi.LTD cần quyền truy cập Camera để chụp ảnh, quay video, Tracking AI bám nét chủ thể và giả lập màu Fujifilm/Canon/Sony/Nikon trực tiếp.</string>
     <key>NSMicrophoneUsageDescription</key>
-    <string>CameraAi.LTD cần quyền Micro để quay video Audio Focus và chỉnh ảnh bằng giọng nói (Voice-to-Edit).</string>
+    <string>CameraAi.LTD cần quyền Micro để quay video và chỉnh ảnh bằng giọng nói tiếng Việt.</string>
     <key>NSLocationWhenInUseUsageDescription</key>
     <string>CameraAi.LTD cần vị trí GPS để hiển thị và gắn tọa độ, địa điểm, ngày giờ trực tiếp khi chụp ảnh.</string>
+    <key>NSMotionUsageDescription</key>
+    <string>CameraAi.LTD sử dụng cảm biến chuyển động để hiển thị thước thủy điện tử và cân đường chân trời.</string>
     <key>NSPhotoLibraryAddUsageDescription</key>
     <string>CameraAi.LTD cần quyền lưu ảnh và video vào Thư viện ảnh của iPhone.</string>
     <key>NSPhotoLibraryUsageDescription</key>
-    <string>CameraAi.LTD cần truy cập Thư viện ảnh để hiển thị Smart Roll và chỉnh sửa ảnh trong AI Studio.</string>
+    <string>CameraAi.LTD cần truy cập Thư viện ảnh để hiển thị Thư viện thông minh và nhập ảnh vào Studio AI.</string>
     <key>NSSpeechRecognitionUsageDescription</key>
     <string>CameraAi.LTD dùng nhận diện giọng nói để hỗ trợ chỉnh ảnh bằng giọng nói tiếng Việt.</string>
-    <key>NSMotionUsageDescription</key>
-    <string>CameraAi.LTD sử dụng cảm biến chuyển động để hiển thị thước thủy điện tử và cân đường chân trời.</string>
 </dict>
 </plist>

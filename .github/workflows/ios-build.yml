@@ -1,0 +1,97 @@
+name: Build, Test & Package iOS IPA (CameraAi.LTD)
+
+on:
+  push:
+    paths:
+      - 'ios-native/**'
+      - '.github/workflows/ios-build.yml'
+  pull_request:
+    paths:
+      - 'ios-native/**'
+      - '.github/workflows/ios-build.yml'
+  workflow_dispatch:
+
+jobs:
+  test-and-package-ipa:
+    runs-on: macos-15
+    timeout-minutes: 15
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Show Xcode & SDK versions
+        run: |
+          xcodebuild -version
+          xcodebuild -showsdks
+
+      - name: Install XcodeGen
+        run: brew install xcodegen
+
+      - name: Generate Xcode project
+        working-directory: ios-native
+        run: xcodegen generate
+
+      - name: Run iOS Unit Tests (XCTest on Simulator)
+        working-directory: ios-native
+        run: |
+          set -euo pipefail
+          SIM_ID=$(xcrun simctl list devices available iPhone -j | python3 -c "
+          import json, sys
+          data = json.load(sys.stdin)['devices']
+          for runtime in sorted(data.keys(), reverse=True):
+              for dev in data[runtime]:
+                  if dev.get('isAvailable') and 'iPhone' in dev.get('name', ''):
+                      print(dev['udid'])
+                      sys.exit(0)
+          ")
+          echo "Selected Simulator UDID: ${SIM_ID}"
+          xcodebuild test \
+            -project CameraAiLTD.xcodeproj \
+            -scheme CameraAiLTD \
+            -destination "platform=iOS Simulator,id=${SIM_ID}" \
+            -parallel-testing-enabled NO \
+            -test-timeouts-enabled YES \
+            -default-test-execution-time-allowance 60 \
+            CODE_SIGNING_ALLOWED=NO \
+            | tee xcode-test.log
+
+      - name: Build Release App for iPhone (arm64 iphoneos)
+        working-directory: ios-native
+        run: |
+          xcodebuild build \
+            -project CameraAiLTD.xcodeproj \
+            -scheme CameraAiLTD \
+            -configuration Release \
+            -sdk iphoneos \
+            -destination 'generic/platform=iOS' \
+            -derivedDataPath build \
+            CODE_SIGNING_ALLOWED=NO \
+            CODE_SIGNING_REQUIRED=NO \
+            CODE_SIGN_IDENTITY="" \
+            ENABLE_BITCODE=NO
+
+      - name: Package Unsigned IPA & Verify Binary + Metal Shaders
+        working-directory: ios-native
+        run: |
+          APP_PATH="build/Build/Products/Release-iphoneos/CameraAiLTD.app"
+          test -d "${APP_PATH}"
+          echo "=== Verifying arm64 binary ==="
+          file "${APP_PATH}/CameraAiLTD"
+          lipo -info "${APP_PATH}/CameraAiLTD"
+          echo "=== Verifying compiled Metal shader library ==="
+          ls -lh "${APP_PATH}/default.metallib"
+          echo "=== Packaging IPA ==="
+          rm -rf ipa_staging CameraAiLTD-v1.2.0.ipa
+          mkdir -p ipa_staging/Payload
+          cp -R "${APP_PATH}" ipa_staging/Payload/
+          (cd ipa_staging && zip -r -y ../CameraAiLTD-v1.2.0.ipa Payload)
+          ls -lh CameraAiLTD-v1.2.0.ipa
+          unzip -l CameraAiLTD-v1.2.0.ipa | head -n 40
+
+      - name: Upload CameraAiLTD IPA Artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: CameraAiLTD-v1.2.0-iOS-IPA
+          path: ios-native/CameraAiLTD-v1.2.0.ipa
+          retention-days: 30
+          if-no-files-found: error
