@@ -197,7 +197,7 @@ struct SettingsView: View {
                     Text(AdaptiveDeviceEngine.shared.tierDescription)
                         .font(.footnote)
                         .foregroundColor(.secondary)
-                    Text("Phiên bản: CameraAi.LTD v1.5.0 (4 Mùa Thật • Voice AI • Gemini/ChatGPT)")
+                    Text("Phiên bản: CameraAi.LTD v1.6.0 (Live 4 Mùa • Đổi Nền • Voice Hết)")
                         .font(.caption)
                         .foregroundColor(.secondary)
                 }

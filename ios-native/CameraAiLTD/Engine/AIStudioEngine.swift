@@ -5,7 +5,9 @@ import CoreImage.CIFilterBuiltins
 import Speech
 import AVFoundation
 
-/// On-device Vietnamese/English speech recognizer for Voice-to-Edit in AI Studio.
+/// On-device Vietnamese/English speech recognizer for hands-free Voice Control across Camera & AI Studio.
+/// - Tự động thực thi NGAY LẬP TỨC khi người dùng nói chữ "Hết" (hoặc "Xong rồi" / "Thực thi") ở cuối câu
+/// - Hoặc tự động thực thi sau 1.6 giây ngừng nói, không cần bấm Enter hay chạm thêm nút nào!
 @MainActor
 final class VoiceToEditManager: ObservableObject {
     @Published var isListening = false
@@ -16,12 +18,31 @@ final class VoiceToEditManager: ObservableObject {
     private var request: SFSpeechAudioBufferRecognitionRequest?
     private var task: SFSpeechRecognitionTask?
     private let recognizer = SFSpeechRecognizer(locale: Locale(identifier: "vi-VN")) ?? SFSpeechRecognizer()
+    private var silenceTimer: Timer?
+    private var hasCommittedCurrentSession = false
+
+    static func stripEndTrigger(_ raw: String) -> (cleaned: String, triggered: Bool) {
+        let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        let low = trimmed.lowercased()
+        let triggers = [" hết rồi", " xong rồi", " thực thi", " chạy ngay", " hết.", " hết!", " hết"]
+        for suffix in triggers {
+            if low.hasSuffix(suffix) {
+                let cutIdx = trimmed.index(trimmed.endIndex, offsetBy: -suffix.count)
+                let clean = String(trimmed[..<cutIdx]).trimmingCharacters(in: .whitespacesAndNewlines)
+                return (clean, true)
+            }
+        }
+        if low == "hết" || low == "hết." {
+            return ("", true)
+        }
+        return (trimmed, false)
+    }
 
     func toggleListening(onFinalText: @escaping (String) -> Void) {
         if isListening {
+            let pending = Self.stripEndTrigger(transcript).cleaned
             stopListening()
-            let final = transcript.trimmingCharacters(in: .whitespacesAndNewlines)
-            if !final.isEmpty { onFinalText(final) }
+            if !pending.isEmpty { onFinalText(pending) }
         } else {
             startListening(onFinalText: onFinalText)
         }
@@ -32,16 +53,34 @@ final class VoiceToEditManager: ObservableObject {
             Task { @MainActor in
                 guard let self else { return }
                 guard status == .authorized else {
-                    self.errorMessage = "Vui lòng cấp quyền Nhận diện giọng nói trong Cài đặt iPhone."
+                    self.errorMessage = "Vui lòng bật quyền Nhận diện giọng nói trong Cài đặt iPhone."
                     return
                 }
-                self.beginSession(onFinalText: onFinalText)
+                AVAudioSession.sharedInstance().requestRecordPermission { granted in
+                    Task { @MainActor in
+                        guard granted else {
+                            self.errorMessage = "Vui lòng bật quyền Micro trong Cài đặt iPhone."
+                            return
+                        }
+                        self.beginSession(onFinalText: onFinalText)
+                    }
+                }
             }
         }
     }
 
+    private func commitSession(_ rawText: String, onFinalText: @escaping (String) -> Void) {
+        guard !hasCommittedCurrentSession else { return }
+        let cleaned = Self.stripEndTrigger(rawText).cleaned
+        guard !cleaned.isEmpty else { return }
+        hasCommittedCurrentSession = true
+        stopListening()
+        onFinalText(cleaned)
+    }
+
     private func beginSession(onFinalText: @escaping (String) -> Void) {
         stopListening()
+        hasCommittedCurrentSession = false
         guard let recognizer, recognizer.isAvailable else {
             errorMessage = "Nhận diện giọng nói hiện chưa khả dụng."
             return
@@ -49,7 +88,7 @@ final class VoiceToEditManager: ObservableObject {
 
         do {
             let audioSession = AVAudioSession.sharedInstance()
-            try audioSession.setCategory(.record, mode: .measurement, options: .duckOthers)
+            try audioSession.setCategory(.playAndRecord, mode: .measurement, options: [.defaultToSpeaker, .allowBluetooth, .mixWithOthers])
             try audioSession.setActive(true, options: .notifyOthersOnDeactivation)
 
             let req = SFSpeechAudioBufferRecognitionRequest()
@@ -73,14 +112,35 @@ final class VoiceToEditManager: ObservableObject {
                 Task { @MainActor in
                     guard let self else { return }
                     if let result {
-                        self.transcript = result.bestTranscription.formattedString
+                        let spoken = result.bestTranscription.formattedString
+                        self.transcript = spoken
+
+                        // 1. Nói chữ "Hết" -> THỰC THI NGAY LẬP TỨC không cần bấm thêm gì!
+                        let check = Self.stripEndTrigger(spoken)
+                        if check.triggered && !check.cleaned.isEmpty {
+                            self.commitSession(spoken, onFinalText: onFinalText)
+                            return
+                        }
+
                         if result.isFinal {
-                            let final = self.transcript.trimmingCharacters(in: .whitespacesAndNewlines)
-                            self.stopListening()
-                            if !final.isEmpty { onFinalText(final) }
+                            self.commitSession(spoken, onFinalText: onFinalText)
+                            return
+                        }
+
+                        // 2. Tự động thực thi sau 1.6 giây ngừng nói
+                        self.silenceTimer?.invalidate()
+                        self.silenceTimer = Timer.scheduledTimer(withTimeInterval: 1.6, repeats: false) { [weak self] _ in
+                            Task { @MainActor in
+                                guard let self, self.isListening else { return }
+                                self.commitSession(self.transcript, onFinalText: onFinalText)
+                            }
                         }
                     } else if error != nil {
-                        self.stopListening()
+                        if !self.transcript.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                            self.commitSession(self.transcript, onFinalText: onFinalText)
+                        } else {
+                            self.stopListening()
+                        }
                     }
                 }
             }
@@ -91,6 +151,8 @@ final class VoiceToEditManager: ObservableObject {
     }
 
     func stopListening() {
+        silenceTimer?.invalidate()
+        silenceTimer = nil
         if audioEngine.isRunning {
             audioEngine.stop()
             audioEngine.inputNode.removeTap(onBus: 0)
@@ -451,16 +513,20 @@ final class AIStudioEngine {
         return (out, "Đã thêm: \(label)")
     }
 
-    /// Áp hiệu ứng Xóa phông Bokeh đa sắc / Tia ống kính, 4 Mùa AI, Nightography F1.4 & BlueImage trực tiếp vào ảnh chụp.
+    /// Áp hiệu ứng Đổi nền AI, Xóa phông Bokeh, 4 Mùa AI, Nightography F1.4 & BlueImage trực tiếp vào ảnh chụp.
     func applyLiveCameraEffects(
         image: UIImage,
         season: SeasonEffectOption,
         bokehStyle: BokehStyleOption?,
         aperture: Double,
         nightography: Bool = false,
-        blueImage: Bool = false
+        blueImage: Bool = false,
+        backgroundPreset: BackgroundPresetOption = .none
     ) -> UIImage {
         var working = image.normalizedUp()
+        if backgroundPreset != .none {
+            working = applyBackgroundReplacement(image: working, preset: backgroundPreset)
+        }
         if (nightography || blueImage), let ci = CIImage(image: working) {
             let cc = CIFilter.colorControls()
             cc.inputImage = ci
@@ -549,6 +615,65 @@ final class AIStudioEngine {
             working = renderRealisticSeasonOverlay(image: working, season: season)
         }
         return working
+    }
+
+    /// Đổi phông nền AI vào ảnh chụp (giữ rõ chủ thể vùng trung tâm bằng mặt nạ mềm và thay toàn bộ nền xung quanh)
+    private func applyBackgroundReplacement(image: UIImage, preset: BackgroundPresetOption) -> UIImage {
+        guard preset != .none else { return image }
+        let upright = image.normalizedUp()
+        let size = CGSize(width: upright.size.width * upright.scale, height: upright.size.height * upright.scale)
+        guard size.width > 0, size.height > 0 else { return upright }
+
+        let format = UIGraphicsImageRendererFormat()
+        format.scale = 1.0
+        format.opaque = true
+        let bgImg = UIGraphicsImageRenderer(size: size, format: format).image { ctx in
+            let cg = ctx.cgContext
+            let cols: [UIColor]
+            switch preset {
+            case .beachSunset:
+                cols = [UIColor(red: 0.16, green: 0.11, blue: 0.34, alpha: 1), UIColor(red: 0.96, green: 0.45, blue: 0.25, alpha: 1), UIColor(red: 0.1, green: 0.25, blue: 0.42, alpha: 1)]
+            case .tokyoNight:
+                cols = [UIColor(red: 0.04, green: 0.06, blue: 0.18, alpha: 1), UIColor(red: 0.28, green: 0.08, blue: 0.42, alpha: 1), UIColor(red: 0.04, green: 0.18, blue: 0.28, alpha: 1)]
+            case .parisEiffel:
+                cols = [UIColor(red: 0.24, green: 0.28, blue: 0.48, alpha: 1), UIColor(red: 0.88, green: 0.62, blue: 0.54, alpha: 1), UIColor(red: 0.26, green: 0.22, blue: 0.28, alpha: 1)]
+            case .dalatPine:
+                cols = [UIColor(red: 0.55, green: 0.72, blue: 0.84, alpha: 1), UIColor(red: 0.15, green: 0.34, blue: 0.24, alpha: 1), UIColor(red: 0.07, green: 0.18, blue: 0.12, alpha: 1)]
+            case .snowAlps:
+                cols = [UIColor(red: 0.26, green: 0.52, blue: 0.82, alpha: 1), UIColor(red: 0.78, green: 0.9, blue: 0.98, alpha: 1), UIColor(red: 0.92, green: 0.96, blue: 1.0, alpha: 1)]
+            case .warmCafe:
+                cols = [UIColor(red: 0.18, green: 0.09, blue: 0.05, alpha: 1), UIColor(red: 0.42, green: 0.21, blue: 0.1, alpha: 1), UIColor(red: 0.12, green: 0.07, blue: 0.04, alpha: 1)]
+            case .studioWhite:
+                cols = [UIColor(white: 0.98, alpha: 1), UIColor(white: 0.94, alpha: 1), UIColor(white: 0.9, alpha: 1)]
+            case .studioBlue:
+                cols = [UIColor(red: 0.14, green: 0.44, blue: 0.88, alpha: 1), UIColor(red: 0.11, green: 0.36, blue: 0.8, alpha: 1), UIColor(red: 0.09, green: 0.3, blue: 0.72, alpha: 1)]
+            case .none:
+                cols = [.black, .black, .black]
+            }
+            let cfCols = cols.map { $0.cgColor } as CFArray
+            if let grad = CGGradient(colorsSpace: CGColorSpaceCreateDeviceRGB(), colors: cfCols, locations: [0, 0.55, 1]) {
+                cg.drawLinearGradient(grad, start: .zero, end: CGPoint(x: 0, y: size.height), options: [])
+            }
+        }
+
+        guard let fgCI = CIImage(image: upright), let bgCI = CIImage(image: bgImg) else { return upright }
+        let mask = CIFilter.radialGradient()
+        mask.center = CGPoint(x: fgCI.extent.midX, y: fgCI.extent.midY * 0.92)
+        mask.radius0 = Float(min(fgCI.extent.width, fgCI.extent.height) * 0.22)
+        mask.radius1 = Float(max(fgCI.extent.width, fgCI.extent.height) * 0.44)
+        mask.color0 = CIColor(red: 1, green: 1, blue: 1, alpha: 1)
+        mask.color1 = CIColor(red: 0, green: 0, blue: 0, alpha: 1)
+        if let maskImg = mask.outputImage?.cropped(to: fgCI.extent) {
+            let blend = CIFilter.blendWithMask()
+            blend.inputImage = fgCI
+            blend.backgroundImage = bgCI
+            blend.maskImage = maskImg
+            if let outCI = blend.outputImage?.cropped(to: fgCI.extent),
+               let cg = ciContext.createCGImage(outCI, from: fgCI.extent) {
+                return UIImage(cgImage: cg, scale: 1.0, orientation: .up)
+            }
+        }
+        return upright
     }
 
     /// Kết xuất 4 Mùa AI chân thật trên iOS: sương khí hậu, lá/hoa/tuyết có bóng đổ tiếp xúc bám trên mặt đường & chủ thể.

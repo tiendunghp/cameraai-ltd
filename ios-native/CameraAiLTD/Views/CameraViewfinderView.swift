@@ -21,7 +21,7 @@ struct CameraViewfinderView: View {
     @State private var bokehAperture: Double = 1.8
     @State private var showPoseGuide = false
     @State private var poseCategory: PoseGuideCategory = .standing
-    @State private var activeBackgroundLabel: String = ""
+    @State private var activeBackground: BackgroundPresetOption = .none
     @State private var showBackgroundSheet = false
     @State private var backgroundPromptText: String = ""
     @StateObject private var bgVoice = VoiceToEditManager()
@@ -183,6 +183,24 @@ struct CameraViewfinderView: View {
                                     }
                             )
 
+                        // LIVE VIEW ĐỔI NỀN AI TRỰC TIẾP NGAY TRÊN MÀN HÌNH CHỤP (trước khi bấm chụp!)
+                        if activeBackground != .none {
+                            let subjCenter = CGPoint(
+                                x: camera.tracker.trackedRect?.midX ?? 0.5,
+                                y: camera.tracker.trackedRect?.midY ?? 0.48
+                            )
+                            LiveBackgroundCanvasOverlay(preset: activeBackground, subjectCenter: subjCenter)
+                                .clipShape(RoundedRectangle(cornerRadius: 20))
+                                .allowsHitTesting(false)
+                        }
+
+                        // LIVE VIEW 4 MÙA AI 60FPS (lá phong, hoa anh đào, hoa phượng, tuyết bám chủ thể & phủ mặt đường ngay trên khung ngắm!)
+                        if activeSeason != .none {
+                            LiveSeasonsCanvasOverlay(season: activeSeason, trackedRect: camera.tracker.trackedRect)
+                                .clipShape(RoundedRectangle(cornerRadius: 20))
+                                .allowsHitTesting(false)
+                        }
+
                         // Shutter flash feedback
                         if showShutterFlash {
                             RoundedRectangle(cornerRadius: 20)
@@ -269,13 +287,13 @@ struct CameraViewfinderView: View {
                                     showBackgroundSheet = true
                                     HapticsManager.shared.dialTick(enabled: app.hapticsEnabled)
                                 } label: {
-                                    Text(activeBackgroundLabel.isEmpty ? "Đổi nền AI" : "Nền: \(activeBackgroundLabel)")
+                                    Text(activeBackground == .none ? "Đổi nền AI" : "Nền: \(activeBackground.rawValue)")
                                         .font(.system(size: 10, weight: .bold))
                                         .lineLimit(1)
-                                        .foregroundColor(activeBackgroundLabel.isEmpty ? .white : .black)
+                                        .foregroundColor(activeBackground == .none ? .white : .black)
                                         .padding(.horizontal, 8)
                                         .padding(.vertical, 5)
-                                        .background(activeBackgroundLabel.isEmpty ? Color.black.opacity(0.45) : Color.cyan, in: Capsule())
+                                        .background(activeBackground == .none ? Color.black.opacity(0.45) : Color.cyan, in: Capsule())
                                 }
 
                                 Button {
@@ -367,7 +385,20 @@ struct CameraViewfinderView: View {
 
                             Spacer()
 
-                            if let toast = toastMessage {
+                            if bgVoice.isListening {
+                                HStack(spacing: 6) {
+                                    Circle().fill(Color.red).frame(width: 8, height: 8)
+                                    Text(bgVoice.transcript.isEmpty ? "🎙️ Đang nghe... nói lệnh + \"Hết\"" : "🎙️ \(bgVoice.transcript)")
+                                        .font(.system(size: 11, weight: .bold))
+                                        .foregroundColor(.white)
+                                        .lineLimit(2)
+                                }
+                                .padding(.horizontal, 12)
+                                .padding(.vertical, 7)
+                                .background(Color.black.opacity(0.82), in: Capsule())
+                                .overlay(Capsule().stroke(Color.green, lineWidth: 1))
+                                .padding(.bottom, 4)
+                            } else if let toast = toastMessage {
                                 Text(toast)
                                     .font(.system(size: 11, weight: .semibold))
                                     .foregroundColor(.white)
@@ -808,6 +839,9 @@ struct CameraViewfinderView: View {
                         Button {
                             guard !camera.isRecording else { return }
                             selectedMode = m
+                            if m == .seasons && activeSeason == .none {
+                                activeSeason = .winter
+                            }
                             HapticsManager.shared.dialTick(enabled: app.hapticsEnabled)
                         } label: {
                             Text(m.rawValue)
@@ -837,6 +871,10 @@ struct CameraViewfinderView: View {
         .onDisappear {
             camera.stop()
             compAI.stop()
+            bgVoice.stopListening()
+        }
+        .onChange(of: bgVoice.errorMessage) { err in
+            if let err { showToast(err) }
         }
         .sheet(isPresented: $showStampSheet) {
             NavigationStack {
@@ -873,15 +911,22 @@ struct CameraViewfinderView: View {
         .sheet(isPresented: $showBackgroundSheet) {
             NavigationStack {
                 VStack(spacing: 14) {
-                    Text("Đổi Background trực tiếp bằng dòng lệnh hoặc giọng nói")
+                    Text("Nói lệnh + \"Hết\" hoặc chạm chọn nền để đổi TRỰC TIẾP trên màn hình chụp")
                         .font(.subheadline)
                         .foregroundColor(.secondary)
+                        .multilineTextAlignment(.center)
                     HStack(spacing: 8) {
                         Button {
                             bgVoice.toggleListening { spoken in
                                 backgroundPromptText = spoken
-                                activeBackgroundLabel = spoken
-                                showToast("Đổi nền AI: \(spoken)")
+                                if let matched = BackgroundPresetOption.match(command: spoken) {
+                                    activeBackground = matched
+                                    showToast("Đổi nền trực tiếp: \(matched.rawValue)")
+                                } else {
+                                    activeBackground = .beachSunset
+                                    showToast("Đổi nền AI: \(spoken)")
+                                }
+                                showBackgroundSheet = false
                             }
                         } label: {
                             Image(systemName: bgVoice.isListening ? "mic.fill" : "mic")
@@ -889,35 +934,36 @@ struct CameraViewfinderView: View {
                                 .frame(width: 38, height: 38)
                                 .background(bgVoice.isListening ? Color.red : Color.white.opacity(0.1), in: Circle())
                         }
-                        TextField("VD: Biển hoàng hôn, Tuyết rơi Tokyo, Studio...", text: $backgroundPromptText)
+                        TextField("VD: Biển hoàng hôn, Phố đêm Tokyo, Đà Lạt...", text: $backgroundPromptText)
                             .textFieldStyle(.roundedBorder)
                         Button("Áp dụng") {
-                            activeBackgroundLabel = backgroundPromptText.trimmingCharacters(in: .whitespaces)
-                            showToast(activeBackgroundLabel.isEmpty ? "Đã khôi phục nền gốc" : "Đổi nền AI: \(activeBackgroundLabel)")
+                            let clean = backgroundPromptText.trimmingCharacters(in: .whitespaces)
+                            if clean.isEmpty {
+                                activeBackground = .none
+                                showToast("Đã khôi phục nền gốc")
+                            } else {
+                                let matched = BackgroundPresetOption.match(command: clean) ?? .beachSunset
+                                activeBackground = matched
+                                showToast("Đổi nền trực tiếp: \(matched.rawValue)")
+                            }
                             showBackgroundSheet = false
                         }
                         .buttonStyle(.borderedProminent)
                         .tint(amber)
                     }
-                    HStack(spacing: 8) {
-                        ForEach(["Biển hoàng hôn", "Phố đêm Tokyo", "Rừng hoa xuân", "Studio xám"], id: \.self) { preset in
-                            Button(preset) {
-                                activeBackgroundLabel = preset
-                                backgroundPromptText = preset
-                                showToast("Đổi nền AI: \(preset)")
+                    LazyVGrid(columns: [GridItem(.flexible()), GridItem(.flexible()), GridItem(.flexible())], spacing: 8) {
+                        ForEach(BackgroundPresetOption.allCases) { preset in
+                            Button(preset.rawValue) {
+                                activeBackground = preset
+                                backgroundPromptText = preset == .none ? "" : preset.rawValue
+                                showToast(preset == .none ? "Đã khôi phục nền gốc" : "Đổi nền trực tiếp: \(preset.rawValue)")
                                 showBackgroundSheet = false
                             }
                             .font(.system(size: 11, weight: .semibold))
-                            .padding(.horizontal, 10)
-                            .padding(.vertical, 6)
-                            .background(Color.white.opacity(0.1), in: Capsule())
-                        }
-                    }
-                    if !activeBackgroundLabel.isEmpty {
-                        Button("Khôi phục nền thực tế", role: .destructive) {
-                            activeBackgroundLabel = ""
-                            backgroundPromptText = ""
-                            showBackgroundSheet = false
+                            .frame(maxWidth: .infinity)
+                            .padding(.vertical, 8)
+                            .background(activeBackground == preset ? amber.opacity(0.28) : Color.white.opacity(0.1), in: RoundedRectangle(cornerRadius: 10))
+                            .foregroundColor(activeBackground == preset ? amber : .primary)
                         }
                     }
                     Spacer()
@@ -931,7 +977,7 @@ struct CameraViewfinderView: View {
                     }
                 }
             }
-            .presentationDetents([.fraction(0.42)])
+            .presentationDetents([.fraction(0.48)])
         }
         .sheet(isPresented: $showFlagshipSheet) {
             NavigationStack {
@@ -1117,11 +1163,12 @@ struct CameraViewfinderView: View {
 
         let withEffects = AIStudioEngine.shared.applyLiveCameraEffects(
             image: graded,
-            season: selectedMode == .seasons ? activeSeason : .none,
+            season: activeSeason,
             bokehStyle: selectedMode == .portrait ? bokehStyle : nil,
             aperture: bokehAperture,
             nightography: flagship.samsungNightography,
-            blueImage: flagship.vivoBlueImage
+            blueImage: flagship.vivoBlueImage,
+            backgroundPreset: activeBackground
         )
 
         let stamped = location.stamp(
@@ -1201,57 +1248,309 @@ struct CameraViewfinderView: View {
     }
 
     private func executeNativeVoiceCommand(_ raw: String) {
-        let low = raw.lowercased()
-        if low.contains("chụp") || low.contains("shoot") {
-            showToast("🎙️ Chụp ảnh ngay")
-            handleShutterTap()
-            return
+        let cleaned = VoiceToEditManager.stripEndTrigger(raw).cleaned
+        let low = cleaned.lowercased()
+        guard !low.isEmpty else { return }
+
+        var notes: [String] = []
+
+        // 1. Đổi nền trực tiếp trên màn hình chụp
+        if let matchedBg = BackgroundPresetOption.match(command: low) {
+            activeBackground = matchedBg
+            notes.append(matchedBg == .none ? "Khôi phục nền gốc" : "Đổi nền: \(matchedBg.rawValue)")
         }
-        if low.contains("quay phim") || low.contains("quay video") {
-            selectedMode = .video
-            showToast("🎙️ Bắt đầu quay phim")
-            handleShutterTap()
-            return
-        }
-        if low.contains("đổi camera") || low.contains("đảo camera") || low.contains("camera trước") {
-            camera.flipCamera()
-            showToast("🎙️ Đã đảo camera")
-            return
-        }
-        if low.contains("đông") || low.contains("tuyết") {
-            selectedMode = .seasons; activeSeason = .winter; showToast("🎙️ Mùa Đông tuyết rơi")
+
+        // 2. 4 Mùa AI Live View
+        if low.contains("tắt mùa") || low.contains("bỏ mùa") {
+            activeSeason = .none; notes.append("Tắt 4 Mùa AI")
+        } else if low.contains("đông") || (low.contains("tuyết") && !low.contains("núi tuyết")) {
+            selectedMode = .seasons; activeSeason = .winter; notes.append("Mùa Đông tuyết rơi Live")
         } else if low.contains("thu") || low.contains("lá phong") {
-            selectedMode = .seasons; activeSeason = .autumn; showToast("🎙️ Mùa Thu lá phong")
+            selectedMode = .seasons; activeSeason = .autumn; notes.append("Mùa Thu lá phong Live")
         } else if low.contains("xuân") || low.contains("anh đào") {
-            selectedMode = .seasons; activeSeason = .spring; showToast("🎙️ Mùa Xuân hoa anh đào")
-        } else if low.contains("hè") || low.contains("hạ") {
-            selectedMode = .seasons; activeSeason = .summer; showToast("🎙️ Mùa Hè nắng vàng")
-        } else if low.contains("xóa phông") || low.contains("chân dung") {
-            selectedMode = .portrait; showToast("🎙️ Chế độ Xóa phông")
-        } else if low.contains("bám mắt") {
+            selectedMode = .seasons; activeSeason = .spring; notes.append("Mùa Xuân hoa anh đào Live")
+        } else if low.contains("hè") || low.contains("hạ") || low.contains("phượng") {
+            selectedMode = .seasons; activeSeason = .summer; notes.append("Mùa Hè hoa phượng Live")
+        }
+
+        // 3. Chế độ / Bám mắt / Tạo dáng / Màu giả lập / Flagship AI / Zoom
+        if low.contains("xóa phông") || low.contains("xoá phông") || low.contains("chân dung") || low.contains("bokeh") {
+            selectedMode = .portrait; notes.append("Xóa phông Bokeh")
+        }
+        if low.contains("bám mắt") || low.contains("tracking") {
             camera.tracker.isEnabled = !low.contains("tắt")
-            showToast(camera.tracker.isEnabled ? "🎙️ Đã bật Bám mắt AI" : "🎙️ Đã tắt Bám mắt AI")
-        } else if low.contains("vòng xoay") || low.contains("cơ học") {
+            notes.append(camera.tracker.isEnabled ? "Bật Bám mắt AI" : "Tắt Bám mắt AI")
+        }
+        if low.contains("vòng xoay") || low.contains("cơ học") || low.contains("xiaomi") {
             flagship.xiaomiMechanicalRing = !low.contains("tắt")
-            showToast("🎙️ Vòng xoay cơ học Xiaomi")
-        } else if low.contains("tạo dáng") {
+            notes.append("Vòng xoay cơ học")
+        }
+        if low.contains("quay đêm") || low.contains("nightography") {
+            flagship.samsungNightography = !low.contains("tắt")
+            notes.append("Nightography F1.4")
+        }
+        if low.contains("tạo dáng") {
             showPoseGuide = !low.contains("tắt")
             if low.contains("ngồi") { poseCategory = .sitting }
             else if low.contains("hoa") { poseCategory = .flowers }
             else if low.contains("cầu thang") { poseCategory = .stairs }
             else if low.contains("nhóm") { poseCategory = .group }
             else { poseCategory = .standing }
-            showToast("🎙️ Tạo dáng: \(poseCategory.rawValue)")
-        } else if low.contains("leica"), let p = FilmProfile.catalog.first(where: { $0.id == "leica-classic" }) {
-            applyProfile(p); showToast("🎙️ Màu Leica Classic")
-        } else if low.contains("fuji"), let p = FilmProfile.catalog.first(where: { $0.id == "fuji-classic-chrome" }) {
-            applyProfile(p); showToast("🎙️ Màu Fuji Classic Chrome")
-        } else if low.contains("zoom 5") || low.contains("200mm") {
-            camera.setZoom(5.0); showToast("🎙️ Zoom 5x Tele")
+            notes.append(showPoseGuide ? "Tạo dáng: \(poseCategory.rawValue)" : "Tắt Tạo dáng")
+        }
+        if low.contains("leica"), let p = FilmProfile.catalog.first(where: { $0.id == "leica-classic" }) {
+            applyProfile(p); notes.append("Màu Leica Classic")
+        } else if low.contains("fuji") || low.contains("chrome"), let p = FilmProfile.catalog.first(where: { $0.id == "fuji-classic-chrome" }) {
+            applyProfile(p); notes.append("Màu Fuji Classic Chrome")
+        } else if low.contains("canon"), let p = FilmProfile.catalog.first(where: { $0.id == "canon-portrait" }) {
+            applyProfile(p); notes.append("Màu Canon Portrait")
+        } else if low.contains("sony"), let p = FilmProfile.catalog.first(where: { $0.id == "sony-fl" }) {
+            applyProfile(p); notes.append("Màu Sony FL")
+        } else if low.contains("nikon"), let p = FilmProfile.catalog.first(where: { $0.id == "nikon-rich-portrait" }) {
+            applyProfile(p); notes.append("Màu Nikon")
+        } else if low.contains("đen trắng") || low.contains("acros"), let p = FilmProfile.catalog.first(where: { $0.id == "fuji-acros" }) {
+            applyProfile(p); notes.append("Đen trắng ACROS")
+        }
+        if low.contains("zoom 5") || low.contains("200mm") || low.contains("400mm") {
+            camera.setZoom(5.0); notes.append("Zoom 5x Tele")
         } else if low.contains("zoom 2") || low.contains("85mm") {
-            camera.setZoom(2.0); showToast("🎙️ Zoom 2x Chân dung")
-        } else {
-            showToast("🎙️ Đã nhận: \(raw)")
+            camera.setZoom(2.0); notes.append("Zoom 2x")
+        } else if low.contains("0.5") || low.contains("góc rộng") {
+            camera.setZoom(0.5); notes.append("Góc siêu rộng 0.5x")
+        }
+        if low.contains("đổi camera") || low.contains("đảo camera") || low.contains("camera trước") {
+            camera.flipCamera(); notes.append("Đảo camera")
+        }
+        if low.contains("quay phim") || low.contains("quay video") {
+            selectedMode = .video
+            notes.append("Quay phim")
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.15) { handleShutterTap() }
+        } else if low.contains("chụp") || low.contains("shoot") {
+            notes.append("Chụp ảnh ngay")
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.15) { handleShutterTap() }
+        }
+
+        HapticsManager.shared.aiSuccess(enabled: app.hapticsEnabled)
+        showToast(notes.isEmpty ? "🎙️ Đã nhận: \(cleaned)" : "🎙️ \(notes.joined(separator: " • "))")
+    }
+}
+
+/// LIVE VIEW 1: Thay đổi Background trực tiếp trên khung ngắm camera (giữ rõ chủ thể ở giữa, đổi toàn bộ phông xung quanh)
+private struct LiveBackgroundCanvasOverlay: View {
+    let preset: BackgroundPresetOption
+    let subjectCenter: CGPoint
+
+    private var gradientColors: [Color] {
+        switch preset {
+        case .beachSunset:
+            return [Color(red: 0.16, green: 0.11, blue: 0.34), Color(red: 0.96, green: 0.45, blue: 0.25), Color(red: 0.1, green: 0.25, blue: 0.42)]
+        case .tokyoNight:
+            return [Color(red: 0.04, green: 0.06, blue: 0.18), Color(red: 0.28, green: 0.08, blue: 0.42), Color(red: 0.04, green: 0.18, blue: 0.28)]
+        case .parisEiffel:
+            return [Color(red: 0.24, green: 0.28, blue: 0.48), Color(red: 0.88, green: 0.62, blue: 0.54), Color(red: 0.26, green: 0.22, blue: 0.28)]
+        case .dalatPine:
+            return [Color(red: 0.55, green: 0.72, blue: 0.84), Color(red: 0.15, green: 0.34, blue: 0.24), Color(red: 0.07, green: 0.18, blue: 0.12)]
+        case .snowAlps:
+            return [Color(red: 0.26, green: 0.52, blue: 0.82), Color(red: 0.78, green: 0.9, blue: 0.98), Color(red: 0.92, green: 0.96, blue: 1.0)]
+        case .warmCafe:
+            return [Color(red: 0.18, green: 0.09, blue: 0.05), Color(red: 0.42, green: 0.21, blue: 0.1), Color(red: 0.12, green: 0.07, blue: 0.04)]
+        case .studioWhite:
+            return [Color(white: 0.98), Color(white: 0.94), Color(white: 0.9)]
+        case .studioBlue:
+            return [Color(red: 0.14, green: 0.44, blue: 0.88), Color(red: 0.11, green: 0.36, blue: 0.8), Color(red: 0.09, green: 0.3, blue: 0.72)]
+        case .none:
+            return [.clear]
+        }
+    }
+
+    var body: some View {
+        GeometryReader { geo in
+            let w = geo.size.width
+            let h = geo.size.height
+            let cx = w * subjectCenter.x
+            let cy = h * max(0.45, min(0.7, subjectCenter.y + 0.06))
+            LinearGradient(colors: gradientColors, startPoint: .top, endPoint: .bottom)
+                .mask(
+                    Canvas { ctx, size in
+                        ctx.fill(Path(CGRect(origin: .zero, size: size)), with: .color(.white.opacity(0.92)))
+                        ctx.blendMode = .destinationOut
+                        let cutoutCenter = CGPoint(x: cx, y: cy)
+                        let grad = Gradient(stops: [
+                            .init(color: .white, location: 0.0),
+                            .init(color: .white.opacity(0.95), location: 0.52),
+                            .init(color: .clear, location: 1.0)
+                        ])
+                        let r = max(size.width, size.height) * 0.36
+                        ctx.fill(
+                            Path(ellipseIn: CGRect(x: cx - r * 0.78, y: cy - r * 1.15, width: r * 1.56, height: r * 2.3)),
+                            with: .radialGradient(grad, center: cutoutCenter, startRadius: 4, endRadius: r)
+                        )
+                    }
+                )
+        }
+    }
+}
+
+/// LIVE VIEW 2: 4 Mùa AI 60fps chân thật trực tiếp trên khung ngắm — tuyết/lá/hoa bám lên chủ thể (khi Tracking AI khóa khuôn mặt) & phủ đầy mặt đường!
+private struct LiveSeasonsCanvasOverlay: View {
+    let season: SeasonEffectOption
+    let trackedRect: CGRect?
+
+    var body: some View {
+        TimelineView(.animation(minimumInterval: 1.0 / 30.0)) { timeline in
+            let t = timeline.date.timeIntervalSinceReferenceDate
+            Canvas { ctx, size in
+                let w = size.width
+                let h = size.height
+
+                switch season {
+                case .winter:
+                    // 1. Sương lạnh & Tuyết phủ dày mặt đường phía dưới (32% dưới)
+                    let roadRect = CGRect(x: 0, y: h * 0.68, width: w, height: h * 0.32)
+                    let frostGrad = Gradient(stops: [
+                        .init(color: .white.opacity(0.0), location: 0.0),
+                        .init(color: Color(red: 0.92, green: 0.97, blue: 1.0).opacity(0.45), location: 0.42),
+                        .init(color: .white.opacity(0.82), location: 1.0)
+                    ])
+                    ctx.fill(Path(roadRect), with: .linearGradient(frostGrad, startPoint: CGPoint(x: 0, y: h * 0.68), endPoint: CGPoint(x: 0, y: h)))
+
+                    // Đụn tuyết nổi khối mềm trên mặt đường
+                    for i in 0..<28 {
+                        let depth = Double((i * 31) % 100) / 100.0
+                        let gx = w * Double((i * 101 + 17) % 1000) / 1000.0
+                        let gy = h * (0.72 + depth * 0.26)
+                        let rx = 20.0 + depth * 38.0
+                        let ry = 4.5 + depth * 10.0
+                        ctx.fill(Path(ellipseIn: CGRect(x: gx - rx, y: gy - ry, width: rx * 2, height: ry * 2)),
+                                 with: .color(.white.opacity(0.32 + depth * 0.3)))
+                    }
+
+                    // 2. Nếu Tracking AI đang thấy chủ thể -> phủ tuyết mềm liền mạch lên đỉnh tóc & vai chủ thể
+                    if let tr = trackedRect {
+                        let headW = tr.width * w * 0.95
+                        let headCx = tr.midX * w
+                        let headTopY = tr.minY * h
+                        let snowCapGrad = Gradient(colors: [.white.opacity(0.7), .white.opacity(0.0)])
+                        ctx.fill(
+                            Path(ellipseIn: CGRect(x: headCx - headW * 0.55, y: headTopY - 6, width: headW * 1.1, height: 14)),
+                            with: .radialGradient(snowCapGrad, center: CGPoint(x: headCx, y: headTopY), startRadius: 2, endRadius: headW * 0.55)
+                        )
+                    }
+
+                    // 3. Mưa tuyết 3 tầng độ sâu (mịn xa + bông tuyết trung + bokeh lớn sát ống kính)
+                    for i in 0..<90 {
+                        let layer = i < 48 ? 0 : (i < 74 ? 1 : 2)
+                        let speed = layer == 0 ? 32.0 : (layer == 1 ? 62.0 : 102.0)
+                        let py = (Double(i * 41) + t * speed).truncatingRemainder(dividingBy: h + 50) - 25
+                        let sway = sin(t * (1.1 + Double(layer) * 0.4) + Double(i)) * (10 + Double(layer) * 10)
+                        let rawX = Double(i * 73) + t * (14 + Double(layer) * 12) + sway
+                        let px = rawX.truncatingRemainder(dividingBy: w + 40)
+                        let fx = px < 0 ? px + w + 40 : px
+                        let r = layer == 0 ? 1.8 : (layer == 1 ? 3.8 : 11.5)
+                        let op = layer == 0 ? 0.62 : (layer == 1 ? 0.88 : 0.28)
+                        ctx.fill(Path(ellipseIn: CGRect(x: fx - r, y: py - r, width: r * 2, height: r * 2)),
+                                 with: .color(.white.opacity(op)))
+                    }
+
+                case .autumn:
+                    let cols: [Color] = [
+                        Color(red: 0.84, green: 0.22, blue: 0.12),
+                        Color(red: 0.92, green: 0.45, blue: 0.08),
+                        Color(red: 0.95, green: 0.68, blue: 0.12)
+                    ]
+                    if let tr = trackedRect {
+                        let headCx = tr.midX * w
+                        let shoulderY = tr.maxY * h
+                        for k in -2...2 {
+                            let px = headCx + CGFloat(k) * tr.width * w * 0.36
+                            ctx.fill(Path(ellipseIn: CGRect(x: px - 6, y: shoulderY - 3, width: 12, height: 6)), with: .color(cols[abs(k) % cols.count].opacity(0.85)))
+                        }
+                    }
+                    for i in 0..<58 {
+                        let depth = Double((i * 29) % 100) / 100.0
+                        let gx = w * Double((i * 79 + 41) % 1000) / 1000.0
+                        let gy = h * (0.71 + depth * 0.27)
+                        let s = 6.0 + depth * 11.0
+                        ctx.fill(Path(ellipseIn: CGRect(x: gx - s, y: gy - s * 0.3 + 2, width: s * 2, height: s * 0.6)), with: .color(.black.opacity(0.26)))
+                        ctx.fill(Path(ellipseIn: CGRect(x: gx - s, y: gy - s * 0.42, width: s * 2, height: s * 0.84)), with: .color(cols[i % cols.count].opacity(0.65 + depth * 0.32)))
+                    }
+                    for i in 0..<30 {
+                        let speed = 34.0 + Double(i % 4) * 14.0
+                        let py = (Double(i * 53) + t * speed).truncatingRemainder(dividingBy: h + 50) - 25
+                        let sway = sin(t * 1.5 + Double(i)) * 22.0
+                        let rawX = Double(i * 91) + t * 18.0 + sway
+                        let px = rawX.truncatingRemainder(dividingBy: w + 40)
+                        let fx = px < 0 ? px + w + 40 : px
+                        let s = 6.0 + Double(i % 4) * 2.5
+                        let tumble = 0.4 + abs(cos(t * 2.0 + Double(i))) * 0.6
+                        ctx.fill(Path(ellipseIn: CGRect(x: fx - s, y: py - s * tumble * 0.65, width: s * 2, height: s * tumble * 1.3)),
+                                 with: .color(cols[i % cols.count].opacity(0.86)))
+                    }
+
+                case .spring:
+                    let cols: [Color] = [
+                        Color(red: 1.0, green: 0.82, blue: 0.88),
+                        Color(red: 0.99, green: 0.68, blue: 0.78),
+                        Color(red: 1.0, green: 0.93, blue: 0.96)
+                    ]
+                    if let tr = trackedRect {
+                        let headCx = tr.midX * w
+                        let headTopY = tr.minY * h
+                        for k in -2...2 {
+                            let px = headCx + CGFloat(k) * tr.width * w * 0.28
+                            ctx.fill(Path(ellipseIn: CGRect(x: px - 4, y: headTopY - 2, width: 8, height: 5)), with: .color(cols[abs(k) % cols.count].opacity(0.86)))
+                        }
+                    }
+                    for i in 0..<52 {
+                        let depth = Double((i * 37) % 100) / 100.0
+                        let gx = w * Double((i * 89 + 19) % 1000) / 1000.0
+                        let gy = h * (0.72 + depth * 0.26)
+                        let s = 4.5 + depth * 7.5
+                        ctx.fill(Path(ellipseIn: CGRect(x: gx - s, y: gy - s * 0.4, width: s * 2, height: s * 0.8)), with: .color(cols[i % cols.count].opacity(0.62 + depth * 0.34)))
+                    }
+                    for i in 0..<36 {
+                        let speed = 26.0 + Double(i % 4) * 12.0
+                        let py = (Double(i * 59) + t * speed).truncatingRemainder(dividingBy: h + 40) - 20
+                        let sway = sin(t * 1.3 + Double(i)) * 20.0
+                        let rawX = Double(i * 107) + t * 20.0 + sway
+                        let px = rawX.truncatingRemainder(dividingBy: w + 40)
+                        let fx = px < 0 ? px + w + 40 : px
+                        let s = 4.5 + Double(i % 3) * 2.5
+                        ctx.fill(Path(ellipseIn: CGRect(x: fx - s, y: py - s * 0.55, width: s * 2, height: s * 1.1)),
+                                 with: .color(cols[i % cols.count].opacity(0.84)))
+                    }
+
+                case .summer:
+                    let sunCenter = CGPoint(x: w * 0.88, y: h * 0.08)
+                    let sunGrad = Gradient(stops: [
+                        .init(color: Color(red: 1, green: 0.96, blue: 0.78).opacity(0.48), location: 0),
+                        .init(color: Color(red: 1, green: 0.82, blue: 0.36).opacity(0.16), location: 0.42),
+                        .init(color: .clear, location: 1)
+                    ])
+                    ctx.fill(Path(CGRect(origin: .zero, size: size)),
+                             with: .radialGradient(sunGrad, center: sunCenter, startRadius: 4, endRadius: max(w, h) * 0.75))
+                    for i in 0..<42 {
+                        let depth = Double((i * 43) % 100) / 100.0
+                        let gx = w * Double((i * 113 + 31) % 1000) / 1000.0
+                        let gy = h * (0.74 + depth * 0.24)
+                        let s = 5.0 + depth * 8.0
+                        ctx.fill(Path(ellipseIn: CGRect(x: gx - s, y: gy - s * 0.4, width: s * 2, height: s * 0.8)),
+                                 with: .color(Color(red: 0.92, green: 0.2, blue: 0.14).opacity(0.64 + depth * 0.32)))
+                    }
+                    for i in 0..<24 {
+                        let speed = 28.0 + Double(i % 4) * 10.0
+                        let py = (Double(i * 67) + t * speed).truncatingRemainder(dividingBy: h + 40) - 20
+                        let px = (Double(i * 93) + sin(t * 1.2 + Double(i)) * 22).truncatingRemainder(dividingBy: w)
+                        let fx = px < 0 ? px + w : px
+                        let s = 5.0 + Double(i % 3) * 2.2
+                        ctx.fill(Path(ellipseIn: CGRect(x: fx - s, y: py - s * 0.5, width: s * 2, height: s)),
+                                 with: .color(Color(red: 0.95, green: 0.24, blue: 0.16).opacity(0.84)))
+                    }
+
+                case .none:
+                    break
+                }
+            }
         }
     }
 }

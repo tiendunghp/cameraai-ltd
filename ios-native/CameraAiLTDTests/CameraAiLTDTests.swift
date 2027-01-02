@@ -206,5 +206,17 @@ final class CameraAiLTDTests: XCTestCase {
         XCTAssertEqual(Int(birthdayImg.size.width), 240)
         XCTAssertTrue(birthdayMsg.contains("Tiệc sinh nhật"))
         XCTAssertTrue(FlagshipAIConfig().vivoBlueImage)
+
+        // Kiểm tra từ khóa kết thúc giọng nói "Hết" & nhận diện lệnh Đổi nền AI
+        XCTAssertEqual(BackgroundPresetOption.match(command: "Đổi nền biển hoàng hôn"), .beachSunset)
+        XCTAssertEqual(BackgroundPresetOption.match(command: "thay nền phố đêm tokyo"), .tokyoNight)
+        XCTAssertEqual(BackgroundPresetOption.match(command: "khôi phục nền gốc"), .none)
+    }
+
+    @MainActor
+    func testVoiceEndTriggerHetStripping() {
+        let res = VoiceToEditManager.stripEndTrigger("Đổi nền biển hoàng hôn hết")
+        XCTAssertTrue(res.triggered)
+        XCTAssertEqual(res.cleaned, "Đổi nền biển hoàng hôn")
     }
 }

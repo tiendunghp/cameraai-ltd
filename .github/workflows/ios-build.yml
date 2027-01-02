@@ -91,17 +91,17 @@ jobs:
           done
           echo "ALL Info.plist privacy & launch keys verified!"
           echo "=== Packaging IPA ==="
-          rm -rf ipa_staging CameraAiLTD-v1.5.0.ipa
+          rm -rf ipa_staging CameraAiLTD-v1.6.0.ipa
           mkdir -p ipa_staging/Payload
           cp -R "${APP_PATH}" ipa_staging/Payload/
-          (cd ipa_staging && zip -r -y ../CameraAiLTD-v1.5.0.ipa Payload)
-          ls -lh CameraAiLTD-v1.5.0.ipa
-          unzip -l CameraAiLTD-v1.5.0.ipa | head -n 40
+          (cd ipa_staging && zip -r -y ../CameraAiLTD-v1.6.0.ipa Payload)
+          ls -lh CameraAiLTD-v1.6.0.ipa
+          unzip -l CameraAiLTD-v1.6.0.ipa | head -n 40
 
       - name: Upload CameraAiLTD IPA Artifact
         uses: actions/upload-artifact@v4
         with:
-          name: CameraAiLTD-v1.5.0-iOS-IPA
-          path: ios-native/CameraAiLTD-v1.5.0.ipa
+          name: CameraAiLTD-v1.6.0-iOS-IPA
+          path: ios-native/CameraAiLTD-v1.6.0.ipa
           retention-days: 30
           if-no-files-found: error

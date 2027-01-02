@@ -85,7 +85,8 @@ import { FlagshipAIHubSheet } from './FlagshipAIHubSheet';
 import {
   SpeechSessionHandle,
   parseGlobalCameraVoiceCommand,
-  startVietnameseVoiceRecognition
+  startVietnameseVoiceRecognition,
+  stripVoiceEndTrigger
 } from '../engine/voiceCommander';
 
 interface CameraViewfinderProps {
@@ -472,9 +473,16 @@ export const CameraViewfinder: React.FC<CameraViewfinderProps> = ({
           );
         }
 
-        // 2c. Biến đổi 4 Mùa AI chân thật (lá/hoa/tuyết bám thật lên chủ thể & phủ mặt đường từ glCanvas)
+        // 2c. Biến đổi 4 Mùa AI chân thật (lá/hoa/tuyết bám tự nhiên trên các gờ bề mặt thật & phủ mặt đường live 60fps)
         if (st.seasonEffect !== 'none') {
-          applyFourSeasonsEffect(dctx, displayCanvas.width, displayCanvas.height, st.seasonEffect, tSec, glCanvas);
+          applyFourSeasonsEffect(
+            dctx,
+            displayCanvas.width,
+            displayCanvas.height,
+            st.seasonEffect,
+            tSec,
+            glCanvas
+          );
         }
 
         // 2d. Chèn Logo, Tên dự án & Ghi chú trực tiếp lên màn hình và video quay
@@ -795,39 +803,36 @@ export const CameraViewfinder: React.FC<CameraViewfinderProps> = ({
     setBgCommandInput('');
   };
 
-  const toggleBgVoiceMic = () => {
-    const SpeechRec =
-      (window as unknown as { SpeechRecognition?: new () => SpeechRecognitionLike; webkitSpeechRecognition?: new () => SpeechRecognitionLike })
-        .SpeechRecognition ||
-      (window as unknown as { webkitSpeechRecognition?: new () => SpeechRecognitionLike }).webkitSpeechRecognition;
+  const bgVoiceRef = useRef<SpeechSessionHandle | null>(null);
 
-    if (!SpeechRec) {
-      showToast('Hãy gõ lệnh đổi nền hoặc chọn mẫu phía dưới');
-      return;
-    }
+  const toggleBgVoiceMic = () => {
     if (isBgListening) {
+      bgVoiceRef.current?.stop();
+      bgVoiceRef.current = null;
       setIsBgListening(false);
       return;
     }
-    try {
-      const rec = new SpeechRec();
-      rec.lang = 'vi-VN';
-      rec.interimResults = false;
-      setIsBgListening(true);
-      rec.onresult = (e) => {
-        const transcript = e.results?.[0]?.[0]?.transcript || '';
+    setIsBgListening(true);
+    showToast('🎙️ Nói tên nền + "Hết" (VD: "Biển hoàng hôn hết")');
+    bgVoiceRef.current = startVietnameseVoiceRecognition({
+      onInterim: (t) => setBgCommandInput(t),
+      onFinal: (transcript) => {
         setIsBgListening(false);
-        if (transcript) {
-          setBgCommandInput(transcript);
-          applyVoiceOrTextCameraCommand(transcript);
-        }
-      };
-      rec.onerror = () => setIsBgListening(false);
-      rec.onend = () => setIsBgListening(false);
-      rec.start();
-    } catch {
-      setIsBgListening(false);
-    }
+        bgVoiceRef.current = null;
+        setBgCommandInput(transcript);
+        applyVoiceOrTextCameraCommand(transcript);
+        setShowBgSheet(false);
+      },
+      onError: (msg) => {
+        setIsBgListening(false);
+        bgVoiceRef.current = null;
+        showToast(msg);
+      },
+      onEnd: () => {
+        setIsBgListening(false);
+        bgVoiceRef.current = null;
+      }
+    });
   };
 
   // Tải ảnh Logo tùy chỉnh cho Watermark
@@ -1033,13 +1038,14 @@ export const CameraViewfinder: React.FC<CameraViewfinderProps> = ({
     Haptics.dialTick(settings.hapticsEnabled);
     setShowVoiceSheet(true);
     setIsVoiceActive(true);
-    setVoiceFeedback('Đang nghe giọng nói tiếng Việt...');
+    setVoiceFeedback('🎙️ Đang nghe... Nói lệnh rồi đọc chữ "Hết" để thực thi ngay (VD: "Đổi nền biển hoàng hôn hết")');
     globalVoiceRef.current = startVietnameseVoiceRecognition({
       onInterim: (t) => setVoiceDraft(t),
       onFinal: (t) => {
         setIsVoiceActive(false);
         globalVoiceRef.current = null;
-        setVoiceDraft(t);
+        setVoiceDraft('');
+        setShowVoiceSheet(false);
         executeGlobalVoiceCommand(t);
       },
       onError: (errMsg) => {
@@ -2658,14 +2664,25 @@ export const CameraViewfinder: React.FC<CameraViewfinderProps> = ({
               <input
                 type="text"
                 value={voiceDraft}
-                onChange={(e) => setVoiceDraft(e.target.value)}
+                onChange={(e) => {
+                  const val = e.target.value;
+                  const trig = stripVoiceEndTrigger(val);
+                  if (trig.triggered && trig.text.length > 0) {
+                    setVoiceDraft('');
+                    setShowVoiceSheet(false);
+                    executeGlobalVoiceCommand(trig.text);
+                    return;
+                  }
+                  setVoiceDraft(val);
+                }}
                 onKeyDown={(e) => {
                   if (e.key === 'Enter' && voiceDraft.trim()) {
                     executeGlobalVoiceCommand(voiceDraft);
+                    setVoiceDraft('');
                     setShowVoiceSheet(false);
                   }
                 }}
-                placeholder='Nói hoặc gõ: "Mùa đông tuyết rơi", "Màu Leica", "Chụp ảnh"...'
+                placeholder='Nói lệnh + "Hết" để chạy ngay (VD: "Đổi nền biển hoàng hôn hết")'
                 style={{ ...stampInputStyle, flex: 1 }}
               />
               <button

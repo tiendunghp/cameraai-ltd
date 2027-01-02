@@ -23,15 +23,15 @@ export interface BackgroundOption {
 }
 
 export const BACKGROUND_OPTIONS: BackgroundOption[] = [
-  { id: 'none', label: 'Nền gốc', icon: '📷', keywords: /(tắt|gốc|bỏ nền|reset|none)/ },
-  { id: 'beach-sunset', label: 'Biển hoàng hôn', icon: '🏖️', keywords: /(biển|hoàng hôn|beach|sunset)/ },
-  { id: 'tokyo-night', label: 'Phố đêm Tokyo', icon: '🌃', keywords: /(tokyo|phố đêm|neon|thành phố|city)/ },
-  { id: 'paris-eiffel', label: 'Paris lãng mạn', icon: '🗼', keywords: /(paris|eiffel|pháp|châu âu)/ },
-  { id: 'dalat-pine', label: 'Rừng thông Đà Lạt', icon: '🌲', keywords: /(đà lạt|rừng|thông|núi|forest)/ },
-  { id: 'snow-alps', label: 'Núi tuyết trắng', icon: '🏔️', keywords: /(tuyết|mùa đông|băng|snow|alps)/ },
-  { id: 'warm-cafe', label: 'Quán cà phê ấm', icon: '☕', keywords: /(cà phê|cafe|quán|trong nhà)/ },
-  { id: 'studio-white', label: 'Studio trắng', icon: '⬜', keywords: /(trắng|white|studio trắng)/ },
-  { id: 'studio-blue', label: 'Nền xanh ảnh thẻ', icon: '🟦', keywords: /(xanh|ảnh thẻ|cccd|blue)/ }
+  { id: 'none', label: 'Nền gốc', icon: '📷', keywords: /(tắt nền|nền gốc|bỏ nền|khôi phục nền|xóa nền ảo|reset|none)/ },
+  { id: 'beach-sunset', label: 'Biển hoàng hôn', icon: '🏖️', keywords: /(biển|bãi biển|hoàng hôn|đại dương|bờ biển|beach|sunset|ocean)/ },
+  { id: 'tokyo-night', label: 'Phố đêm Tokyo', icon: '🌃', keywords: /(tokyo|nhật bản|phố đêm|neon|thành phố|đô thị|ban đêm|sài gòn|hà nội|city|night)/ },
+  { id: 'paris-eiffel', label: 'Paris lãng mạn', icon: '🗼', keywords: /(paris|eiffel|pháp|châu âu|lãng mạn|tháp|europe)/ },
+  { id: 'dalat-pine', label: 'Rừng thông Đà Lạt', icon: '🌲', keywords: /(đà lạt|rừng|thông|cây xanh|thiên nhiên|núi rừng|công viên|đồi|vườn|forest|nature|mountain)/ },
+  { id: 'snow-alps', label: 'Núi tuyết trắng', icon: '🏔️', keywords: /(núi tuyết|tuyết trắng|băng giá|alps|snowy|bắc cực|tuyết)/ },
+  { id: 'warm-cafe', label: 'Quán cà phê ấm', icon: '☕', keywords: /(cà phê|cafe|quán|trong nhà|nhà hàng|phòng ấm|coffee|indoor)/ },
+  { id: 'studio-white', label: 'Studio trắng', icon: '⬜', keywords: /(trắng|nền trắng|phông trắng|white|studio trắng)/ },
+  { id: 'studio-blue', label: 'Nền xanh ảnh thẻ', icon: '🟦', keywords: /(nền xanh|phông xanh|xanh dương|ảnh thẻ|cccd|blue|studio xanh)/ }
 ];
 
 export function parseBackgroundCommand(text: string): { id: BackgroundPresetId; label: string } | null {
@@ -40,6 +40,14 @@ export function parseBackgroundCommand(text: string): { id: BackgroundPresetId; 
     if (opt.keywords.test(low)) {
       return { id: opt.id, label: opt.label };
     }
+  }
+  // Nếu người dùng nói "đổi nền / thay nền / đổi phông ..." với cảnh tùy ý chưa nằm trong danh sách,
+  // chọn cảnh gần nhất (hoặc biển hoàng hôn mặc định) để luôn thực thi ngay thay vì bỏ qua!
+  if (/(đổi nền|thay nền|thay đổi nền|đổi phông|thay phông|đổi cảnh|đổi bối cảnh|background)/.test(low)) {
+    if (/(tối|đêm|đèn)/.test(low)) return { id: 'tokyo-night', label: 'Phố đêm Tokyo' };
+    if (/(hoa|vườn|cây|lá)/.test(low)) return { id: 'dalat-pine', label: 'Rừng thông Đà Lạt' };
+    if (/(sáng|phòng|studio)/.test(low)) return { id: 'studio-white', label: 'Studio trắng' };
+    return { id: 'beach-sunset', label: 'Biển hoàng hôn' };
   }
   return null;
 }
@@ -104,18 +112,18 @@ export function applyLiveBackgroundOverlay(
   fgCutoutCtx.globalCompositeOperation = 'destination-in';
 
   const cx = w * subjectX;
-  const cy = h * Math.max(0.42, Math.min(0.72, subjectY + 0.08));
+  const cy = h * Math.max(0.46, Math.min(0.76, subjectY + 0.1));
   const maskGrad = fgCutoutCtx.createRadialGradient(
     cx,
     cy,
-    Math.min(w, h) * 0.16,
+    Math.min(w, h) * 0.13,
     cx,
-    cy + h * 0.06,
-    Math.max(w, h) * 0.44
+    cy + h * 0.05,
+    Math.max(w, h) * 0.36
   );
   maskGrad.addColorStop(0, 'rgba(255,255,255,1)');
-  maskGrad.addColorStop(0.58, 'rgba(255,255,255,0.96)');
-  maskGrad.addColorStop(0.82, 'rgba(255,255,255,0.38)');
+  maskGrad.addColorStop(0.56, 'rgba(255,255,255,0.96)');
+  maskGrad.addColorStop(0.8, 'rgba(255,255,255,0.34)');
   maskGrad.addColorStop(1, 'rgba(255,255,255,0)');
   fgCutoutCtx.fillStyle = maskGrad;
   fgCutoutCtx.fillRect(0, 0, w, h);
@@ -628,28 +636,24 @@ function updateRealSurfaceAnchors(sourceCanvas?: HTMLCanvasElement) {
     lum[p] = 0.299 * data[i] + 0.587 * data[i + 1] + 0.114 * data[i + 2];
   }
 
-  // Tìm các cạnh ngang hướng lên trên (top horizontal edges: đỉnh đầu, vai, vật thể, gờ đường)
+  // Tìm nhiều gờ ngang hướng lên trên trong toàn khung hình (đỉnh đầu, tóc, vai, áo, vật thể, mái, gờ đường)
   const anchors: SurfaceAnchor[] = [];
-  for (let x = 4; x < sw - 4; x += 2) {
-    let bestY = -1;
-    let bestGrad = 18;
-    for (let y = 10; y < sh - 12; y++) {
+  for (let x = 2; x < sw - 2; x++) {
+    let foundInCol = 0;
+    for (let y = 8; y < sh - 8 && foundInCol < 2; y++) {
       const above = lum[(y - 2) * sw + x];
       const below = lum[(y + 1) * sw + x];
       const grad = Math.abs(above - below);
-      // Ưu tiên vùng giữa-dưới (nơi chủ thể/vai/vật thể thường xuất hiện)
-      const weight = y > sh * 0.22 && y < sh * 0.78 ? 1.25 : 0.85;
-      if (grad * weight > bestGrad) {
-        bestGrad = grad * weight;
-        bestY = y;
+      const weight = y > sh * 0.18 && y < sh * 0.82 ? 1.3 : 0.9;
+      if (grad * weight > 16) {
+        anchors.push({
+          nx: x / sw,
+          ny: y / sh,
+          strength: Math.min(1, (grad * weight) / 55)
+        });
+        foundInCol++;
+        y += 6; // Giãn khoảng cách theo trục Y để bắt cả đỉnh đầu lẫn vai/mặt đất
       }
-    }
-    if (bestY > 0) {
-      anchors.push({
-        nx: x / sw,
-        ny: bestY / sh,
-        strength: Math.min(1, bestGrad / 65)
-      });
     }
   }
   cachedSubjectLedges = anchors;
@@ -670,36 +674,35 @@ export function applyFourSeasonsEffect(
   ctx.save();
 
   // ═══════════════════════════════════════════════
-  // 1. MÙA XUÂN — Ánh sáng trong trẻo, cánh anh đào bám vai/tóc & rải trên mặt đường
+  // 1. MÙA XUÂN — Cánh anh đào bám trên các bề mặt thật từ camera & rải thảm hoa trên mặt đường
   // ═══════════════════════════════════════════════
   if (season === 'spring') {
-    // Tông ánh sáng Xuân dịu nhẹ (soft-light hòa với ảnh thật, không phủ đục)
     ctx.save();
     ctx.globalCompositeOperation = 'soft-light';
     const atm = ctx.createLinearGradient(0, 0, 0, h);
-    atm.addColorStop(0, 'rgba(255, 224, 236, 0.36)');
-    atm.addColorStop(0.55, 'rgba(255, 245, 235, 0.14)');
-    atm.addColorStop(1, 'rgba(253, 215, 228, 0.26)');
+    atm.addColorStop(0, 'rgba(255, 224, 236, 0.32)');
+    atm.addColorStop(0.55, 'rgba(255, 245, 235, 0.12)');
+    atm.addColorStop(1, 'rgba(253, 215, 228, 0.28)');
     ctx.fillStyle = atm;
     ctx.fillRect(0, 0, w, h);
     ctx.restore();
 
-    // Cánh hoa bám tự nhiên lên vai/tóc chủ thể (từ bản đồ gờ thực tế)
+    // Cánh hoa bám tự nhiên trên gờ bề mặt thực tế (vai, tóc, tán cây, lan can...) phát hiện từ camera
     for (let i = 0; i < cachedSubjectLedges.length; i += 2) {
       const a = cachedSubjectLedges[i];
-      if (a.ny > 0.72) continue;
-      const sx = a.nx * w;
-      const sy = a.ny * h;
-      const sz = 7 + (i % 3) * 2.5;
-      drawRestingParticle(ctx, atlas.sakuraPetals[i % atlas.sakuraPetals.length], sx, sy, sz, (i * 1.1) % 3, 0.78);
+      if (a.ny > 0.76) continue;
+      const sx = a.nx * w + Math.sin(i * 3.1) * 5;
+      const sy = a.ny * h + Math.cos(i * 2.3) * 3;
+      const sz = 8 + (i % 4) * 2.8;
+      drawRestingParticle(ctx, atlas.sakuraPetals[i % atlas.sakuraPetals.length], sx, sy, sz, (i * 1.1) % 6.28, 0.82, 0.65);
     }
 
-    // Cánh hoa rơi phủ tự nhiên dọc mặt đường phía dưới (nén phối cảnh trục Y)
-    for (let i = 0; i < 34; i++) {
-      const depth = ((i * 37) % 100) / 100; // 0 = xa, 1 = sát tiền cảnh
+    // Thảm cánh hoa anh đào rơi dày đặc dọc mặt đường phía dưới (nén phối cảnh trục Y + bóng tiếp xúc)
+    for (let i = 0; i < 68; i++) {
+      const depth = ((i * 37) % 100) / 100;
       const gx = (((i * 89 + 19) % 1000) / 1000) * w;
-      const gy = h * (0.76 + depth * 0.22);
-      const sz = 6 + depth * 11;
+      const gy = h * (0.72 + depth * 0.27);
+      const sz = 7 + depth * 14;
       drawRestingParticle(
         ctx,
         atlas.sakuraPetals[i % atlas.sakuraPetals.length],
@@ -707,20 +710,20 @@ export function applyFourSeasonsEffect(
         gy,
         sz,
         (i * 0.9) % 6.28,
-        0.55 + depth * 0.38,
-        0.46 + depth * 0.2
+        0.62 + depth * 0.34,
+        0.44 + depth * 0.2
       );
     }
 
-    // Cánh hoa anh đào bay xoay 3D đa tầng (xa mờ, giữa sắc nét, tiền cảnh bokeh)
-    for (let i = 0; i < 32; i++) {
+    // Cánh hoa anh đào bay xoay 3D đa tầng
+    for (let i = 0; i < 42; i++) {
       const layer = i % 3;
-      const speedY = layer === 0 ? 22 : layer === 1 ? 38 : 58;
+      const speedY = layer === 0 ? 22 : layer === 1 ? 38 : 60;
       const windX = layer === 0 ? 14 : layer === 1 ? 26 : 42;
       const py = ((i * 59 + timeSec * speedY) % (h + 60)) - 30;
       const sway = Math.sin(timeSec * (1.2 + layer * 0.3) + i * 1.3) * (16 + layer * 14);
       const px = ((i * 107 + timeSec * windX + sway) % (w + 60) + (w + 60)) % (w + 60) - 30;
-      const size = layer === 0 ? 8 : layer === 1 ? 14 : 24;
+      const size = layer === 0 ? 9 : layer === 1 ? 15 : 26;
       const tumble = 0.45 + Math.abs(Math.cos(timeSec * 2.1 + i)) * 0.55;
       const rot = timeSec * (0.8 + (i % 3) * 0.45) + i;
 
@@ -728,7 +731,7 @@ export function applyFourSeasonsEffect(
       ctx.translate(px, py);
       ctx.rotate(rot);
       ctx.scale(1, tumble);
-      ctx.globalAlpha = layer === 0 ? 0.48 : layer === 1 ? 0.86 : 0.42;
+      ctx.globalAlpha = layer === 0 ? 0.52 : layer === 1 ? 0.88 : 0.44;
       const sp = atlas.sakuraPetals[i % atlas.sakuraPetals.length];
       ctx.drawImage(sp, -size / 2, -size / 2, size, size);
       ctx.restore();
@@ -736,29 +739,27 @@ export function applyFourSeasonsEffect(
   }
 
   // ═══════════════════════════════════════════════
-  // 2. MÙA HÈ — Tia nắng khối xiên (crepuscular rays), bụi nắng & hoa phượng rơi bám mặt đường
+  // 2. MÙA HÈ — Tia nắng khối xiên & hoa phượng đỏ rải kín mặt đường, vương nhẹ trên vai
   // ═══════════════════════════════════════════════
   else if (season === 'summer') {
-    // Ánh nắng khối vàng ấm chiếu xiên từ góc trên phải
     ctx.save();
     ctx.globalCompositeOperation = 'screen';
     const sunX = w * 0.88;
     const sunY = h * 0.08;
     const sunBloom = ctx.createRadialGradient(sunX, sunY, 6, sunX, sunY, Math.max(w, h) * 0.72);
-    sunBloom.addColorStop(0, 'rgba(255, 250, 220, 0.52)');
-    sunBloom.addColorStop(0.25, 'rgba(253, 211, 108, 0.22)');
-    sunBloom.addColorStop(0.6, 'rgba(251, 146, 60, 0.07)');
+    sunBloom.addColorStop(0, 'rgba(255, 250, 220, 0.55)');
+    sunBloom.addColorStop(0.25, 'rgba(253, 211, 108, 0.24)');
+    sunBloom.addColorStop(0.6, 'rgba(251, 146, 60, 0.08)');
     sunBloom.addColorStop(1, 'rgba(251, 146, 60, 0)');
     ctx.fillStyle = sunBloom;
     ctx.fillRect(0, 0, w, h);
 
-    // 4 luồng tia nắng xiên mềm mại
     for (let r = 0; r < 4; r++) {
       const ang = 2.05 + r * 0.19 + Math.sin(timeSec * 0.35 + r) * 0.02;
       const len = Math.max(w, h) * 1.15;
       const rayGrad = ctx.createLinearGradient(sunX, sunY, sunX + Math.cos(ang) * len, sunY + Math.sin(ang) * len);
-      rayGrad.addColorStop(0, 'rgba(255, 244, 200, 0.16)');
-      rayGrad.addColorStop(0.55, 'rgba(253, 224, 130, 0.05)');
+      rayGrad.addColorStop(0, 'rgba(255, 244, 200, 0.18)');
+      rayGrad.addColorStop(0.55, 'rgba(253, 224, 130, 0.06)');
       rayGrad.addColorStop(1, 'rgba(253, 224, 130, 0)');
       ctx.fillStyle = rayGrad;
       ctx.beginPath();
@@ -770,12 +771,19 @@ export function applyFourSeasonsEffect(
     }
     ctx.restore();
 
-    // Cánh hoa phượng đỏ rơi đọng trên mặt đường dưới (có bóng đổ tiếp xúc)
-    for (let i = 0; i < 24; i++) {
+    // Hoa phượng vương nhẹ trên vai/gờ vật thể
+    for (let i = 0; i < cachedSubjectLedges.length; i += 2) {
+      const a = cachedSubjectLedges[i];
+      if (a.ny > 0.74) continue;
+      drawRestingParticle(ctx, atlas.phoenixPetals[i % atlas.phoenixPetals.length], a.nx * w, a.ny * h, 9 + (i % 3) * 3, i * 1.2, 0.84, 0.65);
+    }
+
+    // Thảm hoa phượng đỏ rực rơi đầy mặt đường dưới
+    for (let i = 0; i < 52; i++) {
       const depth = ((i * 43) % 100) / 100;
       const gx = (((i * 113 + 31) % 1000) / 1000) * w;
-      const gy = h * (0.78 + depth * 0.2);
-      const sz = 7 + depth * 10;
+      const gy = h * (0.74 + depth * 0.25);
+      const sz = 8 + depth * 13;
       drawRestingParticle(
         ctx,
         atlas.phoenixPetals[i % atlas.phoenixPetals.length],
@@ -783,22 +791,21 @@ export function applyFourSeasonsEffect(
         gy,
         sz,
         (i * 1.2) % 6.28,
-        0.58 + depth * 0.34,
+        0.64 + depth * 0.34,
         0.44 + depth * 0.18
       );
     }
 
-    // Bụi nắng lơ lửng + cánh hoa phượng rơi xoay 3D
-    for (let i = 0; i < 20; i++) {
+    for (let i = 0; i < 28; i++) {
       const py = ((i * 67 + timeSec * (26 + (i % 4) * 9)) % (h + 50)) - 25;
       const px = ((i * 93 + Math.sin(timeSec * 1.2 + i) * 28) % (w + 40) + (w + 40)) % (w + 40) - 20;
-      const size = 10 + (i % 3) * 5;
+      const size = 11 + (i % 3) * 5;
       const tumble = 0.4 + Math.abs(Math.sin(timeSec * 2 + i)) * 0.6;
       ctx.save();
       ctx.translate(px, py);
       ctx.rotate(timeSec * 1.1 + i);
       ctx.scale(1, tumble);
-      ctx.globalAlpha = i % 3 === 2 ? 0.48 : 0.85;
+      ctx.globalAlpha = i % 3 === 2 ? 0.5 : 0.88;
       const sp = atlas.phoenixPetals[i % atlas.phoenixPetals.length];
       ctx.drawImage(sp, -size / 2, -size / 2, size, size);
       ctx.restore();
@@ -806,36 +813,35 @@ export function applyFourSeasonsEffect(
   }
 
   // ═══════════════════════════════════════════════
-  // 3. MÙA THU — Lá phong thật 5 thùy có gân, bám vai/vật thể & phủ thảm lá trên mặt đường
+  // 3. MÙA THU — Lá phong thật 5 thùy có gân bám đầy vai/tóc chủ thể & phủ dày thảm lá mặt đường
   // ═══════════════════════════════════════════════
   else if (season === 'autumn') {
-    // Hòa sắc vàng đồng nắng chiều mùa thu tự nhiên
     ctx.save();
     ctx.globalCompositeOperation = 'soft-light';
     const atm = ctx.createLinearGradient(0, 0, w, h);
     atm.addColorStop(0, 'rgba(245, 158, 11, 0.38)');
     atm.addColorStop(0.55, 'rgba(217, 119, 6, 0.2)');
-    atm.addColorStop(1, 'rgba(154, 52, 18, 0.34)');
+    atm.addColorStop(1, 'rgba(154, 52, 18, 0.36)');
     ctx.fillStyle = atm;
     ctx.fillRect(0, 0, w, h);
     ctx.restore();
 
-    // Lá phong vương bám lên vai/tóc chủ thể & các gờ vật thể thực tế
-    for (let i = 0; i < cachedSubjectLedges.length; i += 3) {
+    // Lá phong bám tự nhiên lên các gờ vật thể thực tế (vai, tóc, lan can, mái...)
+    for (let i = 0; i < cachedSubjectLedges.length; i += 2) {
       const a = cachedSubjectLedges[i];
-      if (a.ny > 0.72) continue;
-      const sx = a.nx * w;
-      const sy = a.ny * h;
-      const sz = 11 + (i % 3) * 3.5;
+      if (a.ny > 0.75) continue;
+      const sx = a.nx * w + Math.sin(i * 2.7) * 5;
+      const sy = a.ny * h + Math.cos(i * 1.9) * 3;
+      const sz = 12 + (i % 4) * 3.8;
       drawRestingParticle(ctx, atlas.mapleLeaves[i % atlas.mapleLeaves.length], sx, sy, sz, (i * 0.7) % 6.28, 0.86, 0.62);
     }
 
-    // Thảm lá thu rơi tự nhiên phủ dọc mặt đường/sân (nén phối cảnh + bóng đổ tiếp xúc thật)
-    for (let i = 0; i < 42; i++) {
+    // Thảm lá phong đỏ-vàng rơi phủ dày đặc dọc mặt đường (có bóng đổ tiếp xúc & phối cảnh)
+    for (let i = 0; i < 82; i++) {
       const depth = ((i * 29) % 100) / 100;
       const gx = (((i * 79 + 41) % 1000) / 1000) * w;
-      const gy = h * (0.74 + depth * 0.24);
-      const sz = 10 + depth * 18;
+      const gy = h * (0.7 + depth * 0.29);
+      const sz = 11 + depth * 22;
       drawRestingParticle(
         ctx,
         atlas.mapleLeaves[i % atlas.mapleLeaves.length],
@@ -843,19 +849,19 @@ export function applyFourSeasonsEffect(
         gy,
         sz,
         (i * 1.3) % 6.28,
-        0.58 + depth * 0.38,
+        0.65 + depth * 0.33,
         0.42 + depth * 0.18
       );
     }
 
-    // Lá phong rơi xoay 3D đa chiều sâu theo gió thu
-    for (let i = 0; i < 26; i++) {
+    // Lá phong rơi xoay 3D đa tầng
+    for (let i = 0; i < 36; i++) {
       const layer = i % 3;
       const speedY = layer === 0 ? 28 : layer === 1 ? 46 : 70;
       const py = ((i * 53 + timeSec * speedY) % (h + 70)) - 35;
       const sway = Math.sin(timeSec * (1.4 + layer * 0.35) + i) * (22 + layer * 16);
       const px = ((i * 91 + timeSec * (12 + layer * 8) + sway) % (w + 70) + (w + 70)) % (w + 70) - 35;
-      const size = layer === 0 ? 13 : layer === 1 ? 21 : 34;
+      const size = layer === 0 ? 14 : layer === 1 ? 22 : 36;
       const tumble = 0.35 + Math.abs(Math.cos(timeSec * 1.9 + i * 0.9)) * 0.65;
       const rot = timeSec * (1.0 + (i % 3) * 0.4) + i;
 
@@ -863,7 +869,7 @@ export function applyFourSeasonsEffect(
       ctx.translate(px, py);
       ctx.rotate(rot);
       ctx.scale(1, tumble);
-      ctx.globalAlpha = layer === 0 ? 0.56 : layer === 1 ? 0.9 : 0.46;
+      ctx.globalAlpha = layer === 0 ? 0.58 : layer === 1 ? 0.92 : 0.48;
       const sp = atlas.mapleLeaves[i % atlas.mapleLeaves.length];
       ctx.drawImage(sp, -size / 2, -size / 2, size, size);
       ctx.restore();
@@ -871,41 +877,40 @@ export function applyFourSeasonsEffect(
   }
 
   // ═══════════════════════════════════════════════
-  // 4. MÙA ĐÔNG KIỂU VIVO AI — Sương lạnh, Tuyết bám thật lên vai/tóc/mái & Phủ trắng mặt đường
+  // 4. MÙA ĐÔNG KIỂU VIVO AI — Tuyết phủ trắng mặt đường, bám dày đỉnh đầu/vai chủ thể & mưa tuyết 3 tầng
   // ═══════════════════════════════════════════════
   else if (season === 'winter') {
-    // 4a. Khí hậu mùa đông lạnh trong & sương tuyết xa mờ trên đỉnh khung hình
     ctx.save();
     ctx.globalCompositeOperation = 'soft-light';
     const coldGrade = ctx.createLinearGradient(0, 0, 0, h);
-    coldGrade.addColorStop(0, 'rgba(186, 224, 255, 0.42)');
-    coldGrade.addColorStop(0.55, 'rgba(148, 197, 240, 0.16)');
-    coldGrade.addColorStop(1, 'rgba(226, 242, 255, 0.46)');
+    coldGrade.addColorStop(0, 'rgba(186, 224, 255, 0.46)');
+    coldGrade.addColorStop(0.55, 'rgba(148, 197, 240, 0.18)');
+    coldGrade.addColorStop(1, 'rgba(226, 242, 255, 0.52)');
     ctx.fillStyle = coldGrade;
     ctx.fillRect(0, 0, w, h);
     ctx.restore();
 
-    // 4b. Phủ tuyết & sương giá tự nhiên trên mặt đường phía dưới (hòa trộn sáng + đụn tuyết mềm)
+    // 4b. Tuyết phủ trắng dày tự nhiên trên mặt đường phía dưới
     ctx.save();
     ctx.globalCompositeOperation = 'screen';
-    const roadFrost = ctx.createLinearGradient(0, h * 0.72, 0, h);
+    const roadFrost = ctx.createLinearGradient(0, h * 0.66, 0, h);
     roadFrost.addColorStop(0, 'rgba(235, 245, 255, 0)');
-    roadFrost.addColorStop(0.42, 'rgba(235, 245, 255, 0.24)');
-    roadFrost.addColorStop(0.78, 'rgba(245, 250, 255, 0.48)');
-    roadFrost.addColorStop(1, 'rgba(255, 255, 255, 0.64)');
+    roadFrost.addColorStop(0.32, 'rgba(235, 245, 255, 0.34)');
+    roadFrost.addColorStop(0.68, 'rgba(246, 251, 255, 0.62)');
+    roadFrost.addColorStop(1, 'rgba(255, 255, 255, 0.82)');
     ctx.fillStyle = roadFrost;
-    ctx.fillRect(0, h * 0.72, w, h * 0.28);
+    ctx.fillRect(0, h * 0.66, w, h * 0.34);
 
-    // Các mảng tuyết đọng tự nhiên có phối cảnh trên mặt đường
-    for (let i = 0; i < 28; i++) {
+    // Đụn tuyết nổi khối mềm trên mặt đường
+    for (let i = 0; i < 44; i++) {
       const depth = ((i * 31) % 100) / 100;
       const gx = (((i * 101 + 17) % 1000) / 1000) * w;
-      const gy = h * (0.77 + depth * 0.21);
-      const rx = 18 + depth * 42;
-      const ry = 4 + depth * 9;
+      const gy = h * (0.71 + depth * 0.27);
+      const rx = 22 + depth * 52;
+      const ry = 5 + depth * 12;
       const pg = ctx.createRadialGradient(gx, gy, 1, gx, gy, rx);
-      pg.addColorStop(0, `rgba(255, 255, 255, ${0.26 + depth * 0.24})`);
-      pg.addColorStop(0.65, `rgba(224, 242, 254, ${0.12 + depth * 0.12})`);
+      pg.addColorStop(0, `rgba(255, 255, 255, ${0.38 + depth * 0.34})`);
+      pg.addColorStop(0.62, `rgba(224, 242, 254, ${0.18 + depth * 0.16})`);
       pg.addColorStop(1, 'rgba(255, 255, 255, 0)');
       ctx.fillStyle = pg;
       ctx.save();
@@ -918,18 +923,19 @@ export function applyFourSeasonsEffect(
     }
     ctx.restore();
 
-    // 4c. TUYẾT BÁM THẬT LÊN ĐỈNH ĐẦU, VAI CHỦ THỂ & CÁC GỜ VẬT THỂ (từ bản đồ gờ thực tế của camera!)
+    // 4c. TUYẾT BÁM MỀM LIỀN MẠCH TRÊN CÁC GỜ VẬT THỂ THỰC TẾ (đỉnh núi, mái, tóc, vai — từ bản đồ cạnh thật của camera!)
     ctx.save();
+    ctx.globalCompositeOperation = 'screen';
     for (let i = 0; i < cachedSubjectLedges.length; i++) {
       const a = cachedSubjectLedges[i];
-      if (a.ny > 0.76) continue;
+      if (a.ny > 0.78) continue;
       const sx = a.nx * w;
       const sy = a.ny * h;
-      const rx = (8 + (i % 4) * 4.5) * (0.75 + a.strength * 0.5);
-      const ry = rx * 0.34;
-      const capGrad = ctx.createRadialGradient(sx, sy - ry * 0.3, 1, sx, sy, rx);
-      capGrad.addColorStop(0, 'rgba(255, 255, 255, 0.82)');
-      capGrad.addColorStop(0.55, 'rgba(232, 244, 255, 0.42)');
+      const rx = (18 + (i % 4) * 7) * (0.75 + a.strength * 0.5);
+      const ry = rx * 0.32;
+      const capGrad = ctx.createRadialGradient(sx, sy - ry * 0.3, 2, sx, sy, rx);
+      capGrad.addColorStop(0, 'rgba(255, 255, 255, 0.56)');
+      capGrad.addColorStop(0.5, 'rgba(232, 244, 255, 0.28)');
       capGrad.addColorStop(1, 'rgba(232, 244, 255, 0)');
       ctx.fillStyle = capGrad;
       ctx.save();
@@ -939,19 +945,12 @@ export function applyFourSeasonsEffect(
       ctx.arc(0, 0, rx, 0, Math.PI * 2);
       ctx.fill();
       ctx.restore();
-
-      // Thêm hạt tuyết nhỏ li ti bám quanh viền tóc/áo
-      if (i % 2 === 0) {
-        const sp = atlas.snowFluffs[i % atlas.snowFluffs.length];
-        ctx.globalAlpha = 0.72;
-        ctx.drawImage(sp, sx - 4, sy - 4, 8, 8);
-      }
     }
     ctx.restore();
 
-    // 4d. Mưa tuyết 3 tầng độ sâu tự nhiên (bụi tuyết xa bay xiên gió, bông tuyết mềm tầm trung, bokeh tuyết sát ống kính)
-    for (let i = 0; i < 82; i++) {
-      const layer = i < 42 ? 0 : i < 68 ? 1 : 2;
+    // 4d. Mưa tuyết 3 tầng độ sâu tự nhiên dày dặn
+    for (let i = 0; i < 110; i++) {
+      const layer = i < 56 ? 0 : i < 90 ? 1 : 2;
       const speedY = layer === 0 ? 32 : layer === 1 ? 64 : 108;
       const windX = layer === 0 ? 14 : layer === 1 ? 26 : 44;
       const py = ((i * 41 + timeSec * speedY) % (h + 70)) - 35;
@@ -959,21 +958,18 @@ export function applyFourSeasonsEffect(
       const px = ((i * 73 + timeSec * windX + turb) % (w + 70) + (w + 70)) % (w + 70) - 35;
 
       if (layer === 0) {
-        // Bụi tuyết mịn tầm xa hơi kéo vệt chuyển động theo gió
-        ctx.fillStyle = 'rgba(248, 252, 255, 0.56)';
+        ctx.fillStyle = 'rgba(248, 252, 255, 0.62)';
         ctx.beginPath();
-        ctx.ellipse(px, py, 1.3 + (i % 2) * 0.6, 2.0 + (i % 2) * 0.8, -0.25, 0, Math.PI * 2);
+        ctx.ellipse(px, py, 1.4 + (i % 2) * 0.6, 2.2 + (i % 2) * 0.8, -0.25, 0, Math.PI * 2);
         ctx.fill();
       } else if (layer === 1) {
-        // Bông tuyết mềm hữu cơ tầm trung (từ sprite bông tuyết thật)
-        const sz = 7 + (i % 4) * 2.5;
-        ctx.globalAlpha = 0.84;
+        const sz = 8 + (i % 4) * 2.8;
+        ctx.globalAlpha = 0.88;
         const sp = atlas.snowFluffs[i % atlas.snowFluffs.length];
         ctx.drawImage(sp, px - sz / 2, py - sz / 2, sz, sz);
       } else {
-        // Bokeh tuyết mờ tiền cảnh sát ống kính
-        const sz = 22 + (i % 4) * 9;
-        ctx.globalAlpha = 0.72;
+        const sz = 24 + (i % 4) * 10;
+        ctx.globalAlpha = 0.76;
         const sp = atlas.snowBokeh[i % atlas.snowBokeh.length];
         ctx.drawImage(sp, px - sz / 2, py - sz / 2, sz, sz);
       }

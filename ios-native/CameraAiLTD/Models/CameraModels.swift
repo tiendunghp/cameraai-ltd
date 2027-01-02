@@ -46,11 +46,60 @@ enum SeasonEffectOption: String, CaseIterable, Identifiable {
     var subtitle: String {
         switch self {
         case .none: return "Màu thực tế"
-        case .spring: return "Hoa anh đào & đào xuân rơi"
-        case .summer: return "Nắng vàng rực & hoa phượng"
-        case .autumn: return "Lá phong đỏ cam & nắng ấm"
-        case .winter: return "Tuyết rơi 3 lớp kiểu Vivo AI"
+        case .spring: return "Hoa anh đào bám chủ thể & mặt đường"
+        case .summer: return "Nắng khối vàng & hoa phượng rơi"
+        case .autumn: return "Lá phong 5 thùy bám vai & mặt đường"
+        case .winter: return "Tuyết bám đầy chủ thể & phủ mặt đường"
         }
+    }
+}
+
+enum BackgroundPresetOption: String, CaseIterable, Identifiable {
+    case none = "Nền gốc"
+    case beachSunset = "Biển hoàng hôn"
+    case tokyoNight = "Phố đêm Tokyo"
+    case parisEiffel = "Paris lãng mạn"
+    case dalatPine = "Rừng thông Đà Lạt"
+    case snowAlps = "Núi tuyết trắng"
+    case warmCafe = "Quán cà phê ấm"
+    case studioWhite = "Studio trắng"
+    case studioBlue = "Nền xanh ảnh thẻ"
+
+    var id: String { rawValue }
+
+    static func match(command raw: String) -> BackgroundPresetOption? {
+        let low = raw.lowercased()
+        if low.contains("tắt nền") || low.contains("nền gốc") || low.contains("bỏ nền") || low.contains("khôi phục nền") || low.contains("reset") {
+            return .none
+        }
+        if low.contains("biển") || low.contains("hoàng hôn") || low.contains("beach") || low.contains("sunset") {
+            return .beachSunset
+        }
+        if low.contains("tokyo") || low.contains("phố đêm") || low.contains("neon") || low.contains("thành phố") || low.contains("nhật") {
+            return .tokyoNight
+        }
+        if low.contains("paris") || low.contains("eiffel") || low.contains("pháp") || low.contains("châu âu") {
+            return .parisEiffel
+        }
+        if low.contains("đà lạt") || low.contains("rừng") || low.contains("thông") || low.contains("cây") || low.contains("núi rừng") || low.contains("thiên nhiên") {
+            return .dalatPine
+        }
+        if low.contains("núi tuyết") || low.contains("tuyết trắng") || low.contains("alps") || low.contains("băng giá") {
+            return .snowAlps
+        }
+        if low.contains("cà phê") || low.contains("cafe") || low.contains("quán") || low.contains("trong nhà") {
+            return .warmCafe
+        }
+        if low.contains("nền trắng") || low.contains("phông trắng") || low.contains("studio trắng") {
+            return .studioWhite
+        }
+        if low.contains("nền xanh") || low.contains("phông xanh") || low.contains("ảnh thẻ") || low.contains("cccd") {
+            return .studioBlue
+        }
+        if low.contains("đổi nền") || low.contains("thay nền") || low.contains("đổi phông") || low.contains("thay phông") || low.contains("background") {
+            return .beachSunset
+        }
+        return nil
     }
 }
 

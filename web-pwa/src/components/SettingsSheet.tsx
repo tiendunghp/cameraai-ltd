@@ -466,7 +466,7 @@ export const SettingsSheet: React.FC<SettingsSheetProps> = ({
           }}
         >
           <Sliders size={12} />
-          <span>CameraAi.LTD v1.5.0 • 4 Mùa Chân Thật • Voice AI • Gemini &amp; ChatGPT</span>
+          <span>CameraAi.LTD v1.6.0 • Live 4 Mùa Thật • Voice "Hết" • Đổi Nền AI</span>
           <Volume2 size={12} />
         </div>
       </div>

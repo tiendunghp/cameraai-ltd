@@ -41,7 +41,11 @@ import {
   testGeminiConnection,
   testOpenAIConnection
 } from '../engine/aiProcessor';
-import { SpeechSessionHandle, startVietnameseVoiceRecognition } from '../engine/voiceCommander';
+import {
+  SpeechSessionHandle,
+  startVietnameseVoiceRecognition,
+  stripVoiceEndTrigger
+} from '../engine/voiceCommander';
 import { Haptics } from '../engine/haptics';
 import { RulerDial } from './RulerDial';
 
@@ -908,11 +912,20 @@ export const AIStudioEditor: React.FC<AIStudioEditorProps> = ({
                 <input
                   type="text"
                   value={promptInput}
-                  onChange={(e) => setPromptInput(e.target.value)}
+                  onChange={(e) => {
+                    const val = e.target.value;
+                    const trig = stripVoiceEndTrigger(val);
+                    if (trig.triggered && trig.text.length > 0) {
+                      setPromptInput('');
+                      runPromptEdit(trig.text);
+                      return;
+                    }
+                    setPromptInput(val);
+                  }}
                   onKeyDown={(e) => {
                     if (e.key === 'Enter') runPromptEdit(promptInput);
                   }}
-                  placeholder="Photo Assist: Biến thành tiệc sinh nhật, ảnh thẻ, ấm hoàng hôn..."
+                  placeholder='Nói/gõ lệnh + "Hết" để chạy ngay (VD: "Biến thành tiệc sinh nhật hết")'
                   style={{
                     flex: 1,
                     background: 'transparent',

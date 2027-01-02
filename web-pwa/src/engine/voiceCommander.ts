@@ -31,8 +31,21 @@ export interface CameraVoiceAction {
  * Chụp ảnh, quay phim, đổi camera, đổi 4 mùa, đổi nền AI, đổi màu 7 hãng, tạo dáng,
  * bật bám mắt AI, zoom tiêu cự, bật 4 Hãng Flagship (vòng xoay, 60fps, Nightography, RAW đa khung).
  */
+/** Tách từ khóa kết thúc lệnh "Hết" / "Xong rồi" / "Thực thi" ở cuối câu nói */
+export function stripVoiceEndTrigger(rawText: string): { text: string; triggered: boolean } {
+  const trimmed = rawText.trim();
+  const endRe = /(?:^|\s)(hết|hết rồi|xong rồi|thực thi|ok chạy|chạy ngay)\s*[.!?…]*$/i;
+  if (endRe.test(trimmed)) {
+    return {
+      text: trimmed.replace(endRe, '').trim(),
+      triggered: true
+    };
+  }
+  return { text: trimmed, triggered: false };
+}
+
 export function parseGlobalCameraVoiceCommand(rawText: string): CameraVoiceAction {
-  const text = rawText.trim();
+  const text = stripVoiceEndTrigger(rawText).text;
   const low = text.toLowerCase();
   const action: CameraVoiceAction = { summary: '' };
   const notes: string[] = [];
@@ -89,12 +102,16 @@ export function parseGlobalCameraVoiceCommand(rawText: string): CameraVoiceActio
     notes.push('Mở Cài đặt');
   }
 
-  // 4. Đổi nền trực tiếp trên màn hình chụp
-  if (/(nền|background|phông)/.test(low)) {
+  // 4. Đổi nền trực tiếp trên màn hình chụp (hiểu cả câu "đổi nền...", "thay phông...", "đổi cảnh..." HOẶC nói trực tiếp tên bối cảnh!)
+  const wantsBackground =
+    /(nền|background|phông|bối cảnh|đổi cảnh|thay cảnh|biển hoàng hôn|phố đêm|tokyo|paris|đà lạt|rừng thông|núi tuyết|quán cà phê|studio trắng|ảnh thẻ)/.test(
+      low
+    );
+  if (wantsBackground) {
     const bg = parseBackgroundCommand(low);
     if (bg) {
       action.setBackground = bg.id;
-      notes.push(`Đổi nền: ${bg.label}`);
+      notes.push(`Đổi nền trực tiếp: ${bg.label}`);
     }
   }
 
@@ -260,6 +277,7 @@ interface WebSpeechRecognitionResultEvent {
 
 interface WebSpeechRecognition {
   lang: string;
+  continuous: boolean;
   interimResults: boolean;
   maxAlternatives: number;
   onresult: ((e: WebSpeechRecognitionResultEvent) => void) | null;
@@ -271,6 +289,8 @@ interface WebSpeechRecognition {
 
 /**
  * Khởi chạy nhận diện giọng nói tiếng Việt (`vi-VN`) chuẩn trên Safari iOS & Chrome/Edge.
+ * - Nói chữ "Hết" ở cuối câu -> THỰC THI NGAY LẬP TỨC không cần bấm Enter!
+ * - Hoặc ngừng nói 1.5 giây -> tự động thực thi lệnh ngay!
  */
 export function startVietnameseVoiceRecognition(callbacks: {
   onInterim?: (text: string) => void;
@@ -291,47 +311,95 @@ export function startVietnameseVoiceRecognition(callbacks: {
   try {
     const rec = new SpeechRec();
     rec.lang = 'vi-VN';
+    rec.continuous = true;
     rec.interimResults = true;
     rec.maxAlternatives = 1;
-    let finalCaptured = '';
 
-    rec.onresult = (e: WebSpeechRecognitionResultEvent) => {
-      let interim = '';
-      for (let i = e.resultIndex; i < e.results.length; i++) {
-        const res = e.results[i];
-        const transcript = res[0]?.transcript || '';
-        if (res.isFinal) finalCaptured += transcript;
-        else interim += transcript;
-      }
-      if (interim) callbacks.onInterim?.(interim);
-      if (finalCaptured.trim()) {
-        callbacks.onFinal(finalCaptured.trim());
-        finalCaptured = '';
+    let accumulated = '';
+    let executed = false;
+    let silenceTimer: number | null = null;
+
+    const clearSilence = () => {
+      if (silenceTimer !== null) {
+        window.clearTimeout(silenceTimer);
+        silenceTimer = null;
       }
     };
 
+    const commitNow = (raw: string) => {
+      if (executed) return;
+      const cleaned = stripVoiceEndTrigger(raw).text;
+      if (!cleaned) return;
+      executed = true;
+      clearSilence();
+      try {
+        rec.stop();
+      } catch {
+        // ignore
+      }
+      callbacks.onFinal(cleaned);
+    };
+
+    rec.onresult = (e: WebSpeechRecognitionResultEvent) => {
+      if (executed) return;
+      let fullText = '';
+      for (let i = 0; i < e.results.length; i++) {
+        const res = e.results[i];
+        const seg = res[0]?.transcript || '';
+        fullText += (fullText ? ' ' : '') + seg;
+      }
+      accumulated = fullText.trim();
+      if (!accumulated) return;
+
+      callbacks.onInterim?.(accumulated);
+
+      // 1. Phát hiện từ khóa kết thúc "Hết" -> thực thi ngay lập tức không cần Enter!
+      const triggerCheck = stripVoiceEndTrigger(accumulated);
+      if (triggerCheck.triggered && triggerCheck.text.length > 0) {
+        commitNow(accumulated);
+        return;
+      }
+
+      // 2. Hoặc tự động thực thi sau 1.5 giây im lặng kể từ từ cuối cùng
+      clearSilence();
+      silenceTimer = window.setTimeout(() => {
+        commitNow(accumulated);
+      }, 1500);
+    };
+
     rec.onerror = (e: { error?: string }) => {
+      clearSilence();
+      if (executed) return;
       const code = e?.error || '';
       if (code === 'not-allowed' || code === 'service-not-allowed') {
         callbacks.onError('Chưa bật quyền Micro trên trình duyệt — hãy cấp quyền Micro hoặc gõ lệnh');
       } else if (code === 'no-speech') {
-        callbacks.onError('Chưa nghe thấy giọng nói — hãy bấm Micro và nói to rõ hơn');
+        callbacks.onError('Chưa nghe thấy giọng nói — hãy bấm Micro và nói lệnh + "Hết"');
       } else {
         callbacks.onError('Không thu được giọng nói — bạn có thể chạm chọn lệnh nhanh hoặc gõ chữ');
       }
     };
 
     rec.onend = () => {
+      clearSilence();
+      if (!executed && accumulated.trim()) {
+        commitNow(accumulated);
+      }
       callbacks.onEnd?.();
     };
 
     rec.start();
     return {
       stop: () => {
-        try {
-          rec.stop();
-        } catch {
-          // ignore
+        clearSilence();
+        if (!executed && accumulated.trim()) {
+          commitNow(accumulated);
+        } else {
+          try {
+            rec.stop();
+          } catch {
+            // ignore
+          }
         }
       }
     };
