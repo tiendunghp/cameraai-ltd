@@ -1400,157 +1400,183 @@ private struct LiveSeasonsCanvasOverlay: View {
         TimelineView(.animation(minimumInterval: 1.0 / 30.0)) { timeline in
             let t = timeline.date.timeIntervalSinceReferenceDate
             Canvas { ctx, size in
-                let w = size.width
-                let h = size.height
-
                 switch season {
                 case .winter:
-                    // 1. Sương lạnh & Tuyết phủ dày mặt đường phía dưới (32% dưới)
-                    let roadRect = CGRect(x: 0, y: h * 0.68, width: w, height: h * 0.32)
-                    let frostGrad = Gradient(stops: [
-                        .init(color: .white.opacity(0.0), location: 0.0),
-                        .init(color: Color(red: 0.92, green: 0.97, blue: 1.0).opacity(0.45), location: 0.42),
-                        .init(color: .white.opacity(0.82), location: 1.0)
-                    ])
-                    ctx.fill(Path(roadRect), with: .linearGradient(frostGrad, startPoint: CGPoint(x: 0, y: h * 0.68), endPoint: CGPoint(x: 0, y: h)))
-
-                    // Đụn tuyết nổi khối mềm trên mặt đường
-                    for i in 0..<28 {
-                        let depth = Double((i * 31) % 100) / 100.0
-                        let gx = w * Double((i * 101 + 17) % 1000) / 1000.0
-                        let gy = h * (0.72 + depth * 0.26)
-                        let rx = 20.0 + depth * 38.0
-                        let ry = 4.5 + depth * 10.0
-                        ctx.fill(Path(ellipseIn: CGRect(x: gx - rx, y: gy - ry, width: rx * 2, height: ry * 2)),
-                                 with: .color(.white.opacity(0.32 + depth * 0.3)))
-                    }
-
-                    // 2. Nếu Tracking AI đang thấy chủ thể -> phủ tuyết mềm liền mạch lên đỉnh tóc & vai chủ thể
-                    if let tr = trackedRect {
-                        let headW = tr.width * w * 0.95
-                        let headCx = tr.midX * w
-                        let headTopY = tr.minY * h
-                        let snowCapGrad = Gradient(colors: [.white.opacity(0.7), .white.opacity(0.0)])
-                        ctx.fill(
-                            Path(ellipseIn: CGRect(x: headCx - headW * 0.55, y: headTopY - 6, width: headW * 1.1, height: 14)),
-                            with: .radialGradient(snowCapGrad, center: CGPoint(x: headCx, y: headTopY), startRadius: 2, endRadius: headW * 0.55)
-                        )
-                    }
-
-                    // 3. Mưa tuyết 3 tầng độ sâu (mịn xa + bông tuyết trung + bokeh lớn sát ống kính)
-                    for i in 0..<90 {
-                        let layer = i < 48 ? 0 : (i < 74 ? 1 : 2)
-                        let speed = layer == 0 ? 32.0 : (layer == 1 ? 62.0 : 102.0)
-                        let py = (Double(i * 41) + t * speed).truncatingRemainder(dividingBy: h + 50) - 25
-                        let sway = sin(t * (1.1 + Double(layer) * 0.4) + Double(i)) * (10 + Double(layer) * 10)
-                        let rawX = Double(i * 73) + t * (14 + Double(layer) * 12) + sway
-                        let px = rawX.truncatingRemainder(dividingBy: w + 40)
-                        let fx = px < 0 ? px + w + 40 : px
-                        let r = layer == 0 ? 1.8 : (layer == 1 ? 3.8 : 11.5)
-                        let op = layer == 0 ? 0.62 : (layer == 1 ? 0.88 : 0.28)
-                        ctx.fill(Path(ellipseIn: CGRect(x: fx - r, y: py - r, width: r * 2, height: r * 2)),
-                                 with: .color(.white.opacity(op)))
-                    }
-
+                    drawWinter(ctx: &ctx, size: size, t: t)
                 case .autumn:
-                    let cols: [Color] = [
-                        Color(red: 0.84, green: 0.22, blue: 0.12),
-                        Color(red: 0.92, green: 0.45, blue: 0.08),
-                        Color(red: 0.95, green: 0.68, blue: 0.12)
-                    ]
-                    if let tr = trackedRect {
-                        let headCx = tr.midX * w
-                        let shoulderY = tr.maxY * h
-                        for k in -2...2 {
-                            let px = headCx + CGFloat(k) * tr.width * w * 0.36
-                            ctx.fill(Path(ellipseIn: CGRect(x: px - 6, y: shoulderY - 3, width: 12, height: 6)), with: .color(cols[abs(k) % cols.count].opacity(0.85)))
-                        }
-                    }
-                    for i in 0..<58 {
-                        let depth = Double((i * 29) % 100) / 100.0
-                        let gx = w * Double((i * 79 + 41) % 1000) / 1000.0
-                        let gy = h * (0.71 + depth * 0.27)
-                        let s = 6.0 + depth * 11.0
-                        ctx.fill(Path(ellipseIn: CGRect(x: gx - s, y: gy - s * 0.3 + 2, width: s * 2, height: s * 0.6)), with: .color(.black.opacity(0.26)))
-                        ctx.fill(Path(ellipseIn: CGRect(x: gx - s, y: gy - s * 0.42, width: s * 2, height: s * 0.84)), with: .color(cols[i % cols.count].opacity(0.65 + depth * 0.32)))
-                    }
-                    for i in 0..<30 {
-                        let speed = 34.0 + Double(i % 4) * 14.0
-                        let py = (Double(i * 53) + t * speed).truncatingRemainder(dividingBy: h + 50) - 25
-                        let sway = sin(t * 1.5 + Double(i)) * 22.0
-                        let rawX = Double(i * 91) + t * 18.0 + sway
-                        let px = rawX.truncatingRemainder(dividingBy: w + 40)
-                        let fx = px < 0 ? px + w + 40 : px
-                        let s = 6.0 + Double(i % 4) * 2.5
-                        let tumble = 0.4 + abs(cos(t * 2.0 + Double(i))) * 0.6
-                        ctx.fill(Path(ellipseIn: CGRect(x: fx - s, y: py - s * tumble * 0.65, width: s * 2, height: s * tumble * 1.3)),
-                                 with: .color(cols[i % cols.count].opacity(0.86)))
-                    }
-
+                    drawAutumn(ctx: &ctx, size: size, t: t)
                 case .spring:
-                    let cols: [Color] = [
-                        Color(red: 1.0, green: 0.82, blue: 0.88),
-                        Color(red: 0.99, green: 0.68, blue: 0.78),
-                        Color(red: 1.0, green: 0.93, blue: 0.96)
-                    ]
-                    if let tr = trackedRect {
-                        let headCx = tr.midX * w
-                        let headTopY = tr.minY * h
-                        for k in -2...2 {
-                            let px = headCx + CGFloat(k) * tr.width * w * 0.28
-                            ctx.fill(Path(ellipseIn: CGRect(x: px - 4, y: headTopY - 2, width: 8, height: 5)), with: .color(cols[abs(k) % cols.count].opacity(0.86)))
-                        }
-                    }
-                    for i in 0..<52 {
-                        let depth = Double((i * 37) % 100) / 100.0
-                        let gx = w * Double((i * 89 + 19) % 1000) / 1000.0
-                        let gy = h * (0.72 + depth * 0.26)
-                        let s = 4.5 + depth * 7.5
-                        ctx.fill(Path(ellipseIn: CGRect(x: gx - s, y: gy - s * 0.4, width: s * 2, height: s * 0.8)), with: .color(cols[i % cols.count].opacity(0.62 + depth * 0.34)))
-                    }
-                    for i in 0..<36 {
-                        let speed = 26.0 + Double(i % 4) * 12.0
-                        let py = (Double(i * 59) + t * speed).truncatingRemainder(dividingBy: h + 40) - 20
-                        let sway = sin(t * 1.3 + Double(i)) * 20.0
-                        let rawX = Double(i * 107) + t * 20.0 + sway
-                        let px = rawX.truncatingRemainder(dividingBy: w + 40)
-                        let fx = px < 0 ? px + w + 40 : px
-                        let s = 4.5 + Double(i % 3) * 2.5
-                        ctx.fill(Path(ellipseIn: CGRect(x: fx - s, y: py - s * 0.55, width: s * 2, height: s * 1.1)),
-                                 with: .color(cols[i % cols.count].opacity(0.84)))
-                    }
-
+                    drawSpring(ctx: &ctx, size: size, t: t)
                 case .summer:
-                    let sunCenter = CGPoint(x: w * 0.88, y: h * 0.08)
-                    let sunGrad = Gradient(stops: [
-                        .init(color: Color(red: 1, green: 0.96, blue: 0.78).opacity(0.48), location: 0),
-                        .init(color: Color(red: 1, green: 0.82, blue: 0.36).opacity(0.16), location: 0.42),
-                        .init(color: .clear, location: 1)
-                    ])
-                    ctx.fill(Path(CGRect(origin: .zero, size: size)),
-                             with: .radialGradient(sunGrad, center: sunCenter, startRadius: 4, endRadius: max(w, h) * 0.75))
-                    for i in 0..<42 {
-                        let depth = Double((i * 43) % 100) / 100.0
-                        let gx = w * Double((i * 113 + 31) % 1000) / 1000.0
-                        let gy = h * (0.74 + depth * 0.24)
-                        let s = 5.0 + depth * 8.0
-                        ctx.fill(Path(ellipseIn: CGRect(x: gx - s, y: gy - s * 0.4, width: s * 2, height: s * 0.8)),
-                                 with: .color(Color(red: 0.92, green: 0.2, blue: 0.14).opacity(0.64 + depth * 0.32)))
-                    }
-                    for i in 0..<24 {
-                        let speed = 28.0 + Double(i % 4) * 10.0
-                        let py = (Double(i * 67) + t * speed).truncatingRemainder(dividingBy: h + 40) - 20
-                        let px = (Double(i * 93) + sin(t * 1.2 + Double(i)) * 22).truncatingRemainder(dividingBy: w)
-                        let fx = px < 0 ? px + w : px
-                        let s = 5.0 + Double(i % 3) * 2.2
-                        ctx.fill(Path(ellipseIn: CGRect(x: fx - s, y: py - s * 0.5, width: s * 2, height: s)),
-                                 with: .color(Color(red: 0.95, green: 0.24, blue: 0.16).opacity(0.84)))
-                    }
-
+                    drawSummer(ctx: &ctx, size: size, t: t)
                 case .none:
                     break
                 }
             }
+        }
+    }
+
+    private func drawWinter(ctx: inout GraphicsContext, size: CGSize, t: Double) {
+        let w = Double(size.width)
+        let h = Double(size.height)
+
+        let roadRect = CGRect(x: 0, y: h * 0.68, width: w, height: h * 0.32)
+        let frostGrad = Gradient(stops: [
+            .init(color: .white.opacity(0.0), location: 0.0),
+            .init(color: Color(red: 0.92, green: 0.97, blue: 1.0).opacity(0.45), location: 0.42),
+            .init(color: .white.opacity(0.82), location: 1.0)
+        ])
+        ctx.fill(Path(roadRect), with: .linearGradient(frostGrad, startPoint: CGPoint(x: 0, y: h * 0.68), endPoint: CGPoint(x: 0, y: h)))
+
+        for i in 0..<28 {
+            let depth = Double((i * 31) % 100) / 100.0
+            let gx = w * Double((i * 101 + 17) % 1000) / 1000.0
+            let gy = h * (0.72 + depth * 0.26)
+            let rx = 20.0 + depth * 38.0
+            let ry = 4.5 + depth * 10.0
+            let rect = CGRect(x: gx - rx, y: gy - ry, width: rx * 2.0, height: ry * 2.0)
+            ctx.fill(Path(ellipseIn: rect), with: .color(.white.opacity(0.32 + depth * 0.3)))
+        }
+
+        if let tr = trackedRect {
+            let headW = Double(tr.width) * w * 0.95
+            let headCx = Double(tr.midX) * w
+            let headTopY = Double(tr.minY) * h
+            let snowCapGrad = Gradient(colors: [.white.opacity(0.7), .white.opacity(0.0)])
+            let capRect = CGRect(x: headCx - headW * 0.55, y: headTopY - 6.0, width: headW * 1.1, height: 14.0)
+            ctx.fill(
+                Path(ellipseIn: capRect),
+                with: .radialGradient(snowCapGrad, center: CGPoint(x: headCx, y: headTopY), startRadius: 2, endRadius: headW * 0.55)
+            )
+        }
+
+        for i in 0..<90 {
+            let layer = i < 48 ? 0 : (i < 74 ? 1 : 2)
+            let speed = layer == 0 ? 32.0 : (layer == 1 ? 62.0 : 102.0)
+            let py = (Double(i * 41) + t * speed).truncatingRemainder(dividingBy: h + 50.0) - 25.0
+            let sway = sin(t * (1.1 + Double(layer) * 0.4) + Double(i)) * (10.0 + Double(layer) * 10.0)
+            let rawX = Double(i * 73) + t * (14.0 + Double(layer) * 12.0) + sway
+            let px = rawX.truncatingRemainder(dividingBy: w + 40.0)
+            let fx = px < 0 ? px + w + 40.0 : px
+            let r = layer == 0 ? 1.8 : (layer == 1 ? 3.8 : 11.5)
+            let op = layer == 0 ? 0.62 : (layer == 1 ? 0.88 : 0.28)
+            ctx.fill(Path(ellipseIn: CGRect(x: fx - r, y: py - r, width: r * 2.0, height: r * 2.0)), with: .color(.white.opacity(op)))
+        }
+    }
+
+    private func drawAutumn(ctx: inout GraphicsContext, size: CGSize, t: Double) {
+        let w = Double(size.width)
+        let h = Double(size.height)
+        let cols: [Color] = [
+            Color(red: 0.84, green: 0.22, blue: 0.12),
+            Color(red: 0.92, green: 0.45, blue: 0.08),
+            Color(red: 0.95, green: 0.68, blue: 0.12)
+        ]
+
+        if let tr = trackedRect {
+            let headCx = Double(tr.midX) * w
+            let shoulderY = Double(tr.maxY) * h
+            let stepX = Double(tr.width) * w * 0.36
+            for k in -2...2 {
+                let px = headCx + Double(k) * stepX
+                let col = cols[abs(k) % cols.count].opacity(0.85)
+                ctx.fill(Path(ellipseIn: CGRect(x: px - 6, y: shoulderY - 3, width: 12, height: 6)), with: .color(col))
+            }
+        }
+
+        for i in 0..<58 {
+            let depth = Double((i * 29) % 100) / 100.0
+            let gx = w * Double((i * 79 + 41) % 1000) / 1000.0
+            let gy = h * (0.71 + depth * 0.27)
+            let s = 6.0 + depth * 11.0
+            let shadowRect = CGRect(x: gx - s, y: gy - s * 0.3 + 2.0, width: s * 2.0, height: s * 0.6)
+            let leafRect = CGRect(x: gx - s, y: gy - s * 0.42, width: s * 2.0, height: s * 0.84)
+            ctx.fill(Path(ellipseIn: shadowRect), with: .color(.black.opacity(0.26)))
+            ctx.fill(Path(ellipseIn: leafRect), with: .color(cols[i % cols.count].opacity(0.65 + depth * 0.32)))
+        }
+
+        for i in 0..<30 {
+            let speed = 34.0 + Double(i % 4) * 14.0
+            let py = (Double(i * 53) + t * speed).truncatingRemainder(dividingBy: h + 50.0) - 25.0
+            let sway = sin(t * 1.5 + Double(i)) * 22.0
+            let rawX = Double(i * 91) + t * 18.0 + sway
+            let px = rawX.truncatingRemainder(dividingBy: w + 40.0)
+            let fx = px < 0 ? px + w + 40.0 : px
+            let s = 6.0 + Double(i % 4) * 2.5
+            let tumble = 0.4 + abs(cos(t * 2.0 + Double(i))) * 0.6
+            let rect = CGRect(x: fx - s, y: py - s * tumble * 0.65, width: s * 2.0, height: s * tumble * 1.3)
+            ctx.fill(Path(ellipseIn: rect), with: .color(cols[i % cols.count].opacity(0.86)))
+        }
+    }
+
+    private func drawSpring(ctx: inout GraphicsContext, size: CGSize, t: Double) {
+        let w = Double(size.width)
+        let h = Double(size.height)
+        let cols: [Color] = [
+            Color(red: 1.0, green: 0.82, blue: 0.88),
+            Color(red: 0.99, green: 0.68, blue: 0.78),
+            Color(red: 1.0, green: 0.93, blue: 0.96)
+        ]
+
+        if let tr = trackedRect {
+            let headCx = Double(tr.midX) * w
+            let headTopY = Double(tr.minY) * h
+            let stepX = Double(tr.width) * w * 0.28
+            for k in -2...2 {
+                let px = headCx + Double(k) * stepX
+                ctx.fill(Path(ellipseIn: CGRect(x: px - 4, y: headTopY - 2, width: 8, height: 5)), with: .color(cols[abs(k) % cols.count].opacity(0.86)))
+            }
+        }
+
+        for i in 0..<52 {
+            let depth = Double((i * 37) % 100) / 100.0
+            let gx = w * Double((i * 89 + 19) % 1000) / 1000.0
+            let gy = h * (0.72 + depth * 0.26)
+            let s = 4.5 + depth * 7.5
+            ctx.fill(Path(ellipseIn: CGRect(x: gx - s, y: gy - s * 0.4, width: s * 2.0, height: s * 0.8)), with: .color(cols[i % cols.count].opacity(0.62 + depth * 0.34)))
+        }
+
+        for i in 0..<36 {
+            let speed = 26.0 + Double(i % 4) * 12.0
+            let py = (Double(i * 59) + t * speed).truncatingRemainder(dividingBy: h + 40.0) - 20.0
+            let sway = sin(t * 1.3 + Double(i)) * 20.0
+            let rawX = Double(i * 107) + t * 20.0 + sway
+            let px = rawX.truncatingRemainder(dividingBy: w + 40.0)
+            let fx = px < 0 ? px + w + 40.0 : px
+            let s = 4.5 + Double(i % 3) * 2.5
+            ctx.fill(Path(ellipseIn: CGRect(x: fx - s, y: py - s * 0.55, width: s * 2.0, height: s * 1.1)), with: .color(cols[i % cols.count].opacity(0.84)))
+        }
+    }
+
+    private func drawSummer(ctx: inout GraphicsContext, size: CGSize, t: Double) {
+        let w = Double(size.width)
+        let h = Double(size.height)
+        let sunCenter = CGPoint(x: w * 0.88, y: h * 0.08)
+        let sunGrad = Gradient(stops: [
+            .init(color: Color(red: 1, green: 0.96, blue: 0.78).opacity(0.48), location: 0),
+            .init(color: Color(red: 1, green: 0.82, blue: 0.36).opacity(0.16), location: 0.42),
+            .init(color: .clear, location: 1)
+        ])
+        ctx.fill(Path(CGRect(origin: .zero, size: size)),
+                 with: .radialGradient(sunGrad, center: sunCenter, startRadius: 4, endRadius: max(w, h) * 0.75))
+
+        let redColor = Color(red: 0.92, green: 0.2, blue: 0.14)
+        for i in 0..<42 {
+            let depth = Double((i * 43) % 100) / 100.0
+            let gx = w * Double((i * 113 + 31) % 1000) / 1000.0
+            let gy = h * (0.74 + depth * 0.24)
+            let s = 5.0 + depth * 8.0
+            ctx.fill(Path(ellipseIn: CGRect(x: gx - s, y: gy - s * 0.4, width: s * 2.0, height: s * 0.8)), with: .color(redColor.opacity(0.64 + depth * 0.32)))
+        }
+
+        for i in 0..<24 {
+            let speed = 28.0 + Double(i % 4) * 10.0
+            let py = (Double(i * 67) + t * speed).truncatingRemainder(dividingBy: h + 40.0) - 20.0
+            let rawX = Double(i * 93) + sin(t * 1.2 + Double(i)) * 22.0
+            let px = rawX.truncatingRemainder(dividingBy: w)
+            let fx = px < 0 ? px + w : px
+            let s = 5.0 + Double(i % 3) * 2.2
+            ctx.fill(Path(ellipseIn: CGRect(x: fx - s, y: py - s * 0.5, width: s * 2.0, height: s)), with: .color(redColor.opacity(0.84)))
         }
     }
 }
