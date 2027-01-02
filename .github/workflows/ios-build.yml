@@ -70,9 +70,10 @@ jobs:
             CODE_SIGN_IDENTITY="" \
             ENABLE_BITCODE=NO
 
-      - name: Package Unsigned IPA & Verify Binary + Metal Shaders
+      - name: Package Unsigned IPA & Verify Binary, Info.plist & Metal Shaders
         working-directory: ios-native
         run: |
+          set -euo pipefail
           APP_PATH="build/Build/Products/Release-iphoneos/CameraAiLTD.app"
           test -d "${APP_PATH}"
           echo "=== Verifying arm64 binary ==="
@@ -80,18 +81,27 @@ jobs:
           lipo -info "${APP_PATH}/CameraAiLTD"
           echo "=== Verifying compiled Metal shader library ==="
           ls -lh "${APP_PATH}/default.metallib"
+          echo "=== Verifying compiled Info.plist contains ALL required iOS privacy & launch keys ==="
+          plutil -p "${APP_PATH}/Info.plist"
+          for KEY in NSCameraUsageDescription NSMicrophoneUsageDescription NSLocationWhenInUseUsageDescription NSMotionUsageDescription NSPhotoLibraryAddUsageDescription NSPhotoLibraryUsageDescription NSSpeechRecognitionUsageDescription UILaunchScreen UIApplicationSceneManifest; do
+            if ! plutil -p "${APP_PATH}/Info.plist" | grep -q "\"${KEY}\""; then
+              echo "ERROR: Missing required key ${KEY} in compiled Info.plist!"
+              exit 1
+            fi
+          done
+          echo "ALL Info.plist privacy & launch keys verified!"
           echo "=== Packaging IPA ==="
-          rm -rf ipa_staging CameraAiLTD-v1.2.0.ipa
+          rm -rf ipa_staging CameraAiLTD-v1.2.1.ipa
           mkdir -p ipa_staging/Payload
           cp -R "${APP_PATH}" ipa_staging/Payload/
-          (cd ipa_staging && zip -r -y ../CameraAiLTD-v1.2.0.ipa Payload)
-          ls -lh CameraAiLTD-v1.2.0.ipa
-          unzip -l CameraAiLTD-v1.2.0.ipa | head -n 40
+          (cd ipa_staging && zip -r -y ../CameraAiLTD-v1.2.1.ipa Payload)
+          ls -lh CameraAiLTD-v1.2.1.ipa
+          unzip -l CameraAiLTD-v1.2.1.ipa | head -n 40
 
       - name: Upload CameraAiLTD IPA Artifact
         uses: actions/upload-artifact@v4
         with:
-          name: CameraAiLTD-v1.2.0-iOS-IPA
-          path: ios-native/CameraAiLTD-v1.2.0.ipa
+          name: CameraAiLTD-v1.2.1-iOS-IPA
+          path: ios-native/CameraAiLTD-v1.2.1.ipa
           retention-days: 30
           if-no-files-found: error

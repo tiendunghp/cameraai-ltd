@@ -2,11 +2,11 @@ import { CameraBrand, FilmProfile } from '../types';
 
 export const CAMERA_BRANDS: { id: CameraBrand; label: string; tagline: string }[] = [
   { id: 'Natural', label: 'Tự nhiên', tagline: 'Ảnh gốc không gắt' },
-  { id: 'Fujifilm', label: 'Fujifilm', tagline: 'Giả lập phim Fuji' },
+  { id: 'Fujifilm', label: 'Fuji', tagline: 'Giả lập phim Fuji' },
   { id: 'Canon', label: 'Canon', tagline: 'Tông màu Canon EOS' },
   { id: 'Sony', label: 'Sony', tagline: 'Creative Look & Điện ảnh' },
   { id: 'Nikon', label: 'Nikon', tagline: 'Picture Control' },
-  { id: 'Film', label: 'Phim cổ điển', tagline: 'Kodak & Ricoh' }
+  { id: 'Film', label: 'Phim', tagline: 'Kodak & Ricoh' }
 ];
 
 export const FILM_PROFILES: FilmProfile[] = [

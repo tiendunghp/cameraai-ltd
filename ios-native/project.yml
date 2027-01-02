@@ -11,8 +11,8 @@ settings:
     SWIFT_VERSION: "5.10"
     TARGETED_DEVICE_FAMILY: "1"
     SUPPORTS_MACCATALYST: NO
-    MARKETING_VERSION: "1.2.0"
-    CURRENT_PROJECT_VERSION: "3"
+    MARKETING_VERSION: "1.2.1"
+    CURRENT_PROJECT_VERSION: "4"
 
 targets:
   CameraAiLTD:
@@ -21,16 +21,18 @@ targets:
     deploymentTarget: "16.0"
     sources:
       - path: CameraAiLTD
-    info:
-      path: CameraAiLTD/Info.plist
+        excludes:
+          - Info.plist
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: ltd.cameraai.app
         PRODUCT_NAME: CameraAiLTD
+        TARGETED_DEVICE_FAMILY: "1"
+        INFOPLIST_FILE: CameraAiLTD/Info.plist
         ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
         GENERATE_INFOPLIST_FILE: NO
         SWIFT_EMIT_LOC_STRINGS: YES
-    frameworks:
+    dependencies:
       - sdk: AVFoundation.framework
       - sdk: Metal.framework
       - sdk: MetalKit.framework
