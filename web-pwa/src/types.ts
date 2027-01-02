@@ -33,9 +33,33 @@ export interface FilmProfile {
 
 /** Chuyển Ảnh RAW vào bảng lựa chọn Định dạng để lấy không gian cho Xóa phông & 4 Mùa AI */
 export type CameraMode = 'VIDEO' | 'PHOTO' | 'PORTRAIT' | 'SEASONS' | 'AI STUDIO';
-export type CaptureFormat = 'HEIF 12MP' | 'ProRAW 48MP' | 'RAW 12MP' | 'Phơi sáng dài AI' | 'Apple Log 4K60' | '4K 60fps';
+export type CaptureFormat =
+  | 'HEIF 12MP'
+  | 'ProRAW 48MP'
+  | 'RAW 12MP'
+  | 'RAW Đa khung AI'
+  | 'Phơi sáng dài AI'
+  | 'Apple Log 4K60'
+  | '4K 60fps';
 export type AspectRatio = '3:4' | '16:9' | '1:1';
 export type AIProvider = 'local' | 'gemini' | 'openai';
+
+export interface FlagshipAISettings {
+  /** vivo X300 Ultra */
+  vivoBlueImage: boolean;
+  vivoSports60fps: boolean;
+  vivoCipaStabilizer: boolean;
+  /** Xiaomi 17 Ultra */
+  xiaomiHyperAI: boolean;
+  xiaomiMechanicalRing: boolean;
+  /** Sony Xperia 1 VIII */
+  sonyAlphaAssistant: boolean;
+  sonyRawMultiFrame: boolean;
+  sonyAutoFraming: boolean;
+  /** Samsung Galaxy S26 Ultra */
+  samsungNightography: boolean;
+  samsungImageEnhancer: boolean;
+}
 
 export type SeasonEffect = 'none' | 'spring' | 'summer' | 'autumn' | 'winter';
 export type BokehStyle = 'classic' | 'rainbow' | 'starburst' | 'anamorphic';

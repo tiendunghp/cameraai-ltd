@@ -421,7 +421,7 @@ export const SettingsSheet: React.FC<SettingsSheetProps> = ({
           }}
         >
           <Sliders size={12} />
-          <span>CameraAi.LTD v1.3.0 • Máy ảnh Chuyên nghiệp &amp; Studio AI</span>
+          <span>CameraAi.LTD v1.4.0 • Flagship 4-Hãng AI &amp; Studio AI</span>
           <Volume2 size={12} />
         </div>
       </div>

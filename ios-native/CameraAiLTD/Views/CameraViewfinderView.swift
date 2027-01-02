@@ -25,6 +25,9 @@ struct CameraViewfinderView: View {
     @State private var showBackgroundSheet = false
     @State private var backgroundPromptText: String = ""
     @StateObject private var bgVoice = VoiceToEditManager()
+    @State private var flagship = FlagshipAIConfig()
+    @State private var showFlagshipSheet = false
+    @State private var ringMode: Int = 0 // 0: Tiêu cự, 1: EV, 2: WB
     @State private var showBrandDrawer = true
     @State private var showManualBar = false
     @State private var showFormatSheet = false
@@ -273,6 +276,41 @@ struct CameraViewfinderView: View {
                                         .padding(.horizontal, 8)
                                         .padding(.vertical, 5)
                                         .background(activeBackgroundLabel.isEmpty ? Color.black.opacity(0.45) : Color.cyan, in: Capsule())
+                                }
+
+                                Button {
+                                    showFlagshipSheet = true
+                                    HapticsManager.shared.dialTick(enabled: app.hapticsEnabled)
+                                } label: {
+                                    Text("4 Hãng AI")
+                                        .font(.system(size: 10, weight: .bold))
+                                        .foregroundColor(.black)
+                                        .padding(.horizontal, 8)
+                                        .padding(.vertical, 5)
+                                        .background(amber, in: Capsule())
+                                }
+                            }
+
+                            // Sony Xperia 1 VIII — AI Camera Assistant gợi ý nhanh 1 chạm
+                            if flagship.sonyAlphaAssistant && !isDraggingDial && !showPoseGuide {
+                                Button {
+                                    if let sonyProf = FilmProfile.catalog.first(where: { $0.id == "sony-fl" }) {
+                                        applyProfile(sonyProf)
+                                    }
+                                    camera.setZoom(1.5)
+                                    showToast("Alpha AI: Đã áp Sony FL • 35mm")
+                                } label: {
+                                    HStack(spacing: 4) {
+                                        Image(systemName: "sparkles")
+                                            .font(.system(size: 9))
+                                            .foregroundColor(.purple)
+                                        Text("Alpha AI: Gợi ý Sony FL • 35mm (chạm áp dụng)")
+                                            .font(.system(size: 9.5, weight: .bold))
+                                            .foregroundColor(.white)
+                                    }
+                                    .padding(.horizontal, 10)
+                                    .padding(.vertical, 4)
+                                    .background(Color.black.opacity(0.62), in: Capsule())
                                 }
                             }
 
@@ -563,6 +601,64 @@ struct CameraViewfinderView: View {
                     .background(Color.white.opacity(0.05), in: RoundedRectangle(cornerRadius: 16))
                 }
 
+                // Xiaomi 17 Ultra — Vòng xoay cơ học nhanh (Tiêu cự / EV / WB)
+                if flagship.xiaomiMechanicalRing {
+                    VStack(spacing: 5) {
+                        HStack {
+                            Text("Vòng xoay cơ học")
+                                .font(.system(size: 10, weight: .bold))
+                                .foregroundColor(amber)
+                            Spacer()
+                            Picker("Chức năng", selection: $ringMode) {
+                                Text("Tiêu cự").tag(0)
+                                Text("EV").tag(1)
+                                Text("WB").tag(2)
+                            }
+                            .pickerStyle(.segmented)
+                            .frame(width: 185)
+                        }
+                        if ringMode == 0 {
+                            RulerDialView(
+                                label: "Tiêu cự (x)",
+                                value: Binding(
+                                    get: { Double(camera.currentZoom) },
+                                    set: { camera.setZoom(CGFloat($0)) }
+                                ),
+                                range: 0.5...10.0,
+                                step: 0.2,
+                                hapticsEnabled: app.hapticsEnabled,
+                                onDragStateChange: { isDraggingDial = $0 }
+                            )
+                        } else if ringMode == 1 {
+                            RulerDialView(
+                                label: "Bù sáng EV",
+                                value: $evDraft,
+                                range: -2.0...2.0,
+                                step: 0.1,
+                                hapticsEnabled: app.hapticsEnabled,
+                                onDragStateChange: { isDraggingDial = $0 }
+                            )
+                            .onChange(of: evDraft) { val in
+                                camera.setManualExposure(iso: camera.currentISO, evBias: Float(val), wbKelvin: Float(wbDraft))
+                            }
+                        } else {
+                            RulerDialView(
+                                label: "Cân bằng trắng K",
+                                value: $wbDraft,
+                                range: 2800...8000,
+                                step: 100,
+                                hapticsEnabled: app.hapticsEnabled,
+                                onDragStateChange: { isDraggingDial = $0 }
+                            )
+                            .onChange(of: wbDraft) { val in
+                                camera.setManualExposure(iso: camera.currentISO, evBias: Float(evDraft), wbKelvin: Float(val))
+                            }
+                        }
+                    }
+                    .padding(8)
+                    .background(Color.white.opacity(0.06), in: RoundedRectangle(cornerRadius: 14))
+                }
+
                 // Lens Selector + Pro M Toggle
                 HStack {
                     Button {
@@ -819,6 +915,54 @@ struct CameraViewfinderView: View {
             }
             .presentationDetents([.fraction(0.42)])
         }
+        .sheet(isPresented: $showFlagshipSheet) {
+            NavigationStack {
+                Form {
+                    Section("1. vivo X300 Ultra — VS1+ & BlueImage 200MP") {
+                        Toggle("BlueImage 200MP (Màu đa phổ chuẩn xác)", isOn: $flagship.vivoBlueImage)
+                        Toggle("Chụp thể thao siêu nét 60fps", isOn: $flagship.vivoSports60fps)
+                        Toggle("Chống rung gimbal chuẩn CIPA 7.0 (3°)", isOn: $flagship.vivoCipaStabilizer)
+                        HStack {
+                            Button("35mm") { camera.setZoom(1.46); showFlagshipSheet = false }
+                            Spacer()
+                            Button("85mm") { camera.setZoom(3.54); showFlagshipSheet = false }
+                            Spacer()
+                            Button("200mm") { camera.setZoom(8.33); showFlagshipSheet = false }
+                            Spacer()
+                            Button("400mm") { camera.setZoom(10.0); showFlagshipSheet = false }
+                        }
+                        .buttonStyle(.bordered)
+                    }
+                    Section("2. Xiaomi 17 Ultra — HyperAI & Vòng xoay cơ học") {
+                        Toggle("HyperAI Cục bộ (HyperOS 3 On-Device)", isOn: $flagship.xiaomiHyperAI)
+                        Toggle("Vòng xoay cơ học (Tiêu cự / EV / WB)", isOn: $flagship.xiaomiMechanicalRing)
+                        HStack {
+                            Button("Tele 3.2x") { camera.setZoom(3.2); showFlagshipSheet = false }
+                            Spacer()
+                            Button("Tele 4.3x") { camera.setZoom(4.3); showFlagshipSheet = false }
+                        }
+                        .buttonStyle(.bordered)
+                    }
+                    Section("3. Sony Xperia 1 VIII — Trợ lý sáng tạo Alpha") {
+                        Toggle("AI Camera Assistant (Gợi ý Creative Look)", isOn: $flagship.sonyAlphaAssistant)
+                        Toggle("RAW Đa khung hình (16/24/70mm HDR)", isOn: $flagship.sonyRawMultiFrame)
+                        Toggle("Auto Framing (Tự căn khung khi quay)", isOn: $flagship.sonyAutoFraming)
+                    }
+                    Section("4. Samsung Galaxy S26 Ultra — Galaxy AI & Đêm") {
+                        Toggle("Nightography Video (Quay đêm F1.4)", isOn: $flagship.samsungNightography)
+                        Toggle("AI Image Enhancer (Tăng cường 200MP)", isOn: $flagship.samsungImageEnhancer)
+                        Text("Photo Assist ngôn ngữ tự nhiên (VD: \"Biến thành tiệc sinh nhật\") có sẵn trong Studio AI → Phép màu AI.")
+                            .font(.caption)
+                            .foregroundColor(.secondary)
+                    }
+                }
+                .navigationTitle("Camera AI 4 Hãng")
+                .toolbar {
+                    Button("Xong") { showFlagshipSheet = false }
+                }
+            }
+            .presentationDetents([.large])
+        }
         .sheet(isPresented: $showFormatSheet) {
             VStack(spacing: 16) {
                 Text("Định dạng ảnh (RAW / HEIF / Phơi sáng) & Tỷ lệ")
@@ -931,8 +1075,9 @@ struct CameraViewfinderView: View {
         camera.refreshTelemetry()
         triggerShutterFlash()
 
-        if captureFormat == .longExp {
-            camera.captureLongExposure(frameCount: 10, aspectRatio: aspectRatio) { graded, original in
+        if captureFormat == .longExp || captureFormat == .rawMultiFrame || flagship.sonyRawMultiFrame {
+            let frames = captureFormat == .longExp ? 10 : 6
+            camera.captureLongExposure(frameCount: frames, aspectRatio: aspectRatio) { graded, original in
                 finalizeCapturedPhoto(graded: graded, original: original)
             }
             return
@@ -956,7 +1101,9 @@ struct CameraViewfinderView: View {
             image: graded,
             season: selectedMode == .seasons ? activeSeason : .none,
             bokehStyle: selectedMode == .portrait ? bokehStyle : nil,
-            aperture: bokehAperture
+            aperture: bokehAperture,
+            nightography: flagship.samsungNightography,
+            blueImage: flagship.vivoBlueImage
         )
 
         let stamped = location.stamp(

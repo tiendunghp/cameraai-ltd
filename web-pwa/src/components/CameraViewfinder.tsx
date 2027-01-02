@@ -26,7 +26,8 @@ import {
   Image as ImageIcon,
   Send,
   Upload,
-  Eye
+  Eye,
+  Cpu
 } from 'lucide-react';
 import {
   AppSettings,
@@ -38,6 +39,7 @@ import {
   CaptureFormat,
   CapturedItem,
   FilmProfile,
+  FlagshipAISettings,
   GeoStampData,
   ManualSettings,
   PoseCategoryId,
@@ -71,6 +73,15 @@ import { useCamera } from '../hooks/useCamera';
 import { LiveHistogram } from './LiveHistogram';
 import { RulerDial } from './RulerDial';
 import { POSE_CATEGORIES, POSE_TEMPLATES, PoseGuideOverlay, PoseTemplate } from './PoseGuideOverlay';
+import {
+  AlphaAssistantSuggestion,
+  analyzeAlphaSceneSuggestion,
+  blendRawMultiFrameHDR,
+  computeFrameSharpnessScore,
+  drawFlagshipTransformedFrame
+} from '../engine/flagshipAI';
+import { MechanicalRingDial, MechanicalRingTarget } from './MechanicalRingDial';
+import { FlagshipAIHubSheet } from './FlagshipAIHubSheet';
 
 interface CameraViewfinderProps {
   settings: AppSettings;
@@ -211,6 +222,24 @@ export const CameraViewfinder: React.FC<CameraViewfinderProps> = ({
     avgBrightness: 0.5
   });
 
+  // ── CAMERA AI 4 HÃNG FLAGSHIP (vivo X300 Ultra · Xiaomi 17 Ultra · Sony 1 VIII · Samsung S26 Ultra) ──
+  const [flagship, setFlagship] = useState<FlagshipAISettings>({
+    vivoBlueImage: true,
+    vivoSports60fps: false,
+    vivoCipaStabilizer: true,
+    xiaomiHyperAI: true,
+    xiaomiMechanicalRing: false,
+    sonyAlphaAssistant: true,
+    sonyRawMultiFrame: false,
+    sonyAutoFraming: false,
+    samsungNightography: false,
+    samsungImageEnhancer: true
+  });
+  const [showFlagshipHub, setShowFlagshipHub] = useState(false);
+  const [ringTarget, setRingTarget] = useState<MechanicalRingTarget>('ZOOM');
+  const [alphaSuggestion, setAlphaSuggestion] = useState<AlphaAssistantSuggestion | null>(null);
+  const [alphaDismissedScene, setAlphaDismissedScene] = useState<string>('');
+
   const displayCanvasRef = useRef<HTMLCanvasElement>(null);
   const sourceCanvasRef = useRef<HTMLCanvasElement | null>(null);
   const glCanvasRef = useRef<HTMLCanvasElement | null>(null);
@@ -295,7 +324,8 @@ export const CameraViewfinder: React.FC<CameraViewfinderProps> = ({
     trackedEyeX: trackingState.eyeX,
     trackedEyeY: trackingState.eyeY,
     focusX: focusPoint ? focusPoint.x / 100 : 0.42,
-    focusY: focusPoint ? focusPoint.y / 100 : 0.56
+    focusY: focusPoint ? focusPoint.y / 100 : 0.56,
+    flagship
   });
   renderStateRef.current = {
     isLiveCamera: camera.isLiveCamera,
@@ -315,7 +345,8 @@ export const CameraViewfinder: React.FC<CameraViewfinderProps> = ({
     trackedEyeX: trackingState.eyeX,
     trackedEyeY: trackingState.eyeY,
     focusX: focusPoint ? focusPoint.x / 100 : 0.42,
-    focusY: focusPoint ? focusPoint.y / 100 : 0.56
+    focusY: focusPoint ? focusPoint.y / 100 : 0.56,
+    flagship
   };
 
   // Vòng lặp kết xuất 60fps: WebGL2 giả lập màu -> Đổi nền AI -> Xóa phông Bokeh -> 4 Mùa AI -> Logo/Dự án Watermark
@@ -394,12 +425,22 @@ export const CameraViewfinder: React.FC<CameraViewfinderProps> = ({
         mirrorX: st.isLiveCamera && st.facingMode === 'user'
       });
 
-      // 2. Hợp nhất lên khung ngắm hiển thị (và luồng quay video)
+      // 2. Hợp nhất lên khung ngắm hiển thị (tích hợp CIPA 7.0 + Auto Framing + Nightography F1.4 + BlueImage + AI Enhancer)
       if (dctx) {
-        dctx.drawImage(glCanvas, 0, 0);
-
         const activeFocusX = st.trackingEnabled ? st.trackedEyeX : st.focusX;
         const activeFocusY = st.trackingEnabled ? st.trackedEyeY : st.focusY;
+
+        drawFlagshipTransformedFrame(dctx, glCanvas, displayCanvas.width, displayCanvas.height, {
+          cipaEnabled: st.flagship.vivoCipaStabilizer,
+          cipaTiltDeg: tiltRef.current,
+          autoFramingEnabled: st.flagship.sonyAutoFraming,
+          subjectX: activeFocusX,
+          subjectY: activeFocusY,
+          nightographyEnabled: st.flagship.samsungNightography,
+          blueImageEnabled: st.flagship.vivoBlueImage,
+          samsungEnhancerEnabled: st.flagship.samsungImageEnhancer,
+          zoom: st.zoom
+        });
 
         // 2a. Đổi nền trực tiếp trên màn hình chụp
         if (st.liveBackground !== 'none') {
@@ -444,6 +485,11 @@ export const CameraViewfinder: React.FC<CameraViewfinderProps> = ({
         if (st.aiCompositionEnabled) {
           const tilt = tiltRef.current !== 0 ? tiltRef.current : Math.sin(now * 0.0005) * 1.1;
           setComposition(analyzeComposition(displayCanvas, tilt));
+        }
+        if (st.flagship.sonyAlphaAssistant) {
+          setAlphaSuggestion(analyzeAlphaSceneSuggestion(glCanvas, st.trackingEnabled));
+        } else {
+          setAlphaSuggestion(null);
         }
       }
 
@@ -515,13 +561,62 @@ export const CameraViewfinder: React.FC<CameraViewfinderProps> = ({
       return;
     }
 
+    // Sony Xperia 1 VIII: Xử lý đa khung hình RAW (16mm / 24mm / 70mm) khử nhiễu & mở rộng HDR
+    if (format === 'RAW Đa khung AI' || flagship.sonyRawMultiFrame) {
+      const frames: HTMLCanvasElement[] = [];
+      const total = 6;
+      for (let i = 0; i < total; i++) {
+        setLongExpProgress(Math.round(((i + 1) / total) * 100));
+        const frame = buildCroppedFrame();
+        if (frame) frames.push(frame);
+        await new Promise((r) => setTimeout(r, 45));
+      }
+      setLongExpProgress(null);
+      const stacked = blendRawMultiFrameHDR(frames);
+      if (stacked) {
+        setShutterFlash(true);
+        window.setTimeout(() => setShutterFlash(false), 180);
+        finalizeRef.current(stacked, ['Sony RAW Đa khung HDR']);
+        return;
+      }
+    }
+
+    // vivo X300 Ultra: Chụp thể thao siêu nét 60fps — chụp liên thanh 6 khung & chọn khung nét nhất không nhòe
+    if (flagship.vivoSports60fps) {
+      let bestFrame: HTMLCanvasElement | null = null;
+      let bestScore = -1;
+      for (let i = 0; i < 6; i++) {
+        const f = buildCroppedFrame();
+        if (f) {
+          const score = computeFrameSharpnessScore(f);
+          if (score > bestScore) {
+            bestScore = score;
+            bestFrame = f;
+          }
+        }
+        await new Promise((r) => setTimeout(r, 18));
+      }
+      if (bestFrame) {
+        setShutterFlash(true);
+        window.setTimeout(() => setShutterFlash(false), 160);
+        finalizeRef.current(bestFrame, ['vivo Thể thao 60fps']);
+        showToast('vivo 60fps • Đã bắt khung nét nhất không nhòe');
+        return;
+      }
+    }
+
     setShutterFlash(true);
     window.setTimeout(() => setShutterFlash(false), 200);
 
     const frame = buildCroppedFrame();
     if (!frame) return;
-    finalizeRef.current(frame, []);
-  }, [format, buildCroppedFrame, settings.hapticsEnabled]);
+    const extraFlagshipTags = [
+      flagship.vivoBlueImage ? 'BlueImage' : '',
+      flagship.samsungNightography ? 'Nightography F1.4' : '',
+      flagship.xiaomiHyperAI ? 'HyperAI' : ''
+    ].filter(Boolean);
+    finalizeRef.current(frame, extraFlagshipTags);
+  }, [format, flagship, buildCroppedFrame, settings.hapticsEnabled]);
 
   const finalizeCapturedPhoto = useCallback(
     (rawCanvas: HTMLCanvasElement, extraTags: string[]) => {
@@ -834,13 +929,15 @@ export const CameraViewfinder: React.FC<CameraViewfinderProps> = ({
   const shortFormatPill =
     format === 'Phơi sáng dài AI'
       ? 'Phơi sáng'
-      : format === 'ProRAW 48MP'
-        ? 'RAW 48MP'
-        : format === 'RAW 12MP'
-          ? 'RAW 12MP'
-          : format === 'Apple Log 4K60'
-            ? 'LOG 4K60'
-            : format.split(' ')[0];
+      : format === 'RAW Đa khung AI'
+        ? 'RAW+HDR'
+        : format === 'ProRAW 48MP'
+          ? 'RAW 48MP'
+          : format === 'RAW 12MP'
+            ? 'RAW 12MP'
+            : format === 'Apple Log 4K60'
+              ? 'LOG 4K60'
+              : format.split(' ')[0];
 
   return (
     <div
@@ -1159,6 +1256,25 @@ export const CameraViewfinder: React.FC<CameraViewfinderProps> = ({
                 <ImageIcon size={11} />
                 <span>{liveBackground !== 'none' ? 'Nền AI: Bật' : 'Đổi nền AI'}</span>
               </button>
+
+              <button
+                onPointerDown={(e) => e.stopPropagation()}
+                onClick={(e) => {
+                  e.stopPropagation();
+                  Haptics.dialTick(settings.hapticsEnabled);
+                  setShowFlagshipHub(true);
+                }}
+                className="glass-pill"
+                style={{
+                  ...miniFeaturePill,
+                  borderColor: '#f5b82e',
+                  background: 'rgba(245,184,46,0.2)',
+                  color: '#fde68a'
+                }}
+              >
+                <Cpu size={11} />
+                <span>4 Hãng AI</span>
+              </button>
             </div>
           </div>
 
@@ -1212,13 +1328,70 @@ export const CameraViewfinder: React.FC<CameraViewfinderProps> = ({
           </button>
         )}
 
+        {/* Sony Xperia 1 VIII — Trợ lý sáng tạo AI Camera Assistant (1 chạm áp dụng màu + tiêu cự + chế độ) */}
+        {flagship.sonyAlphaAssistant &&
+          alphaSuggestion &&
+          alphaDismissedScene !== alphaSuggestion.sceneLabel &&
+          !isDraggingControl &&
+          !activePose && (
+            <button
+              onPointerDown={(e) => e.stopPropagation()}
+              onClick={(e) => {
+                e.stopPropagation();
+                Haptics.aiSuccess(settings.hapticsEnabled);
+                const recProf = getProfileById(alphaSuggestion.profileId);
+                selectProfile(recProf);
+                setZoom(alphaSuggestion.recommendedZoom);
+                if (alphaSuggestion.recommendedMode !== mode) {
+                  setMode(alphaSuggestion.recommendedMode);
+                }
+                if (alphaSuggestion.recommendedBokeh) {
+                  setBokehStyle(alphaSuggestion.recommendedBokeh);
+                }
+                if (alphaSuggestion.enableNightography) {
+                  setFlagship((f) => ({ ...f, samsungNightography: true }));
+                }
+                setAlphaDismissedScene(alphaSuggestion.sceneLabel);
+                showToast(`Alpha AI: ${alphaSuggestion.profileName} • ${alphaSuggestion.recommendedMm}`);
+              }}
+              className="glass-pill"
+              style={{
+                position: 'absolute',
+                top: 124,
+                left: '50%',
+                transform: 'translateX(-50%)',
+                maxWidth: '90%',
+                padding: '4px 10px',
+                borderRadius: 99,
+                border: '1px solid rgba(168,85,247,0.58)',
+                background: 'rgba(18, 12, 30, 0.84)',
+                color: '#e9d5ff',
+                fontSize: 9.8,
+                fontWeight: 700,
+                display: 'inline-flex',
+                alignItems: 'center',
+                gap: 5,
+                cursor: 'pointer',
+                whiteSpace: 'nowrap',
+                overflow: 'hidden',
+                textOverflow: 'ellipsis',
+                zIndex: 15
+              }}
+            >
+              <Sparkles size={10} color="#c084fc" style={{ flexShrink: 0 }} />
+              <span style={{ overflow: 'hidden', textOverflow: 'ellipsis' }}>
+                Alpha AI: {alphaSuggestion.sceneLabel} → {alphaSuggestion.profileName} {alphaSuggestion.recommendedMm}
+              </span>
+            </button>
+          )}
+
         {/* AI Composition Guide */}
         {settings.aiCompositionEnabled && !isDraggingControl && !activePose && (
           <div
             className="glass-pill"
             style={{
               position: 'absolute',
-              top: 74,
+              top: 98,
               left: '50%',
               transform: 'translateX(-50%)',
               padding: '3px 10px',
@@ -1696,6 +1869,22 @@ export const CameraViewfinder: React.FC<CameraViewfinderProps> = ({
             Thủ công
           </button>
         </div>
+
+        {/* Xiaomi 17 Ultra — Vòng xoay cơ học quanh khung (chỉnh nhanh Tiêu cự / EV / WB) */}
+        {flagship.xiaomiMechanicalRing && (
+          <MechanicalRingDial
+            target={ringTarget}
+            onSelectTarget={setRingTarget}
+            zoom={zoom}
+            ev={manual.ev}
+            wb={manual.whiteBalance}
+            hapticsEnabled={settings.hapticsEnabled}
+            onChangeZoom={(z) => setZoom(z)}
+            onChangeEv={(ev) => setManual((m) => ({ ...m, enabled: true, ev }))}
+            onChangeWb={(wb) => setManual((m) => ({ ...m, enabled: true, whiteBalance: wb }))}
+            onDragStateChange={setIsDraggingControl}
+          />
+        )}
 
         {showZoomWheel && (
           <RulerDial
@@ -2270,6 +2459,26 @@ export const CameraViewfinder: React.FC<CameraViewfinderProps> = ({
         </div>
       )}
 
+      {showFlagshipHub && (
+        <FlagshipAIHubSheet
+          flagship={flagship}
+          hapticsEnabled={settings.hapticsEnabled}
+          onUpdate={(next) => {
+            setFlagship(next);
+            if (next.vivoSports60fps && !flagship.vivoSports60fps) {
+              setManual((m) => ({ ...m, shutterSpeed: '1/2000' }));
+              showToast('vivo Thể thao 60fps: Đã khóa màn trập 1/2000s');
+            }
+          }}
+          onQuickZoom={(z, msg) => {
+            setZoom(z);
+            showToast(msg);
+          }}
+          onSelectFormat={(fmt) => setFormat(fmt)}
+          onClose={() => setShowFlagshipHub(false)}
+        />
+      )}
+
       {/* ══════════════════════════════════════════════════
           BẢNG 4: ĐỊNH DẠNG (TÍCH HỢP ẢNH RAW & PHƠI SÁNG DÀI AI)
          ══════════════════════════════════════════════════ */}
@@ -2283,7 +2492,7 @@ export const CameraViewfinder: React.FC<CameraViewfinderProps> = ({
 
             <div style={{ display: 'grid', gridTemplateColumns: 'repeat(2, 1fr)', gap: 7 }}>
               {(
-                ['HEIF 12MP', 'ProRAW 48MP', 'RAW 12MP', 'Phơi sáng dài AI', 'Apple Log 4K60'] as CaptureFormat[]
+                ['HEIF 12MP', 'ProRAW 48MP', 'RAW 12MP', 'RAW Đa khung AI', 'Phơi sáng dài AI', 'Apple Log 4K60'] as CaptureFormat[]
               ).map((f) => {
                 const disabled =
                   (f === 'ProRAW 48MP' && !device.supportsProRAW48MP) ||

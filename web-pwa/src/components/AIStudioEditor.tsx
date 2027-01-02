@@ -902,7 +902,7 @@ export const AIStudioEditor: React.FC<AIStudioEditorProps> = ({
                   onKeyDown={(e) => {
                     if (e.key === 'Enter') runPromptEdit(promptInput);
                   }}
-                  placeholder="Nói hoặc gõ: Làm ảnh thẻ, ấm hoàng hôn, màu Fuji..."
+                  placeholder="Photo Assist: Biến thành tiệc sinh nhật, ảnh thẻ, ấm hoàng hôn..."
                   style={{
                     flex: 1,
                     background: 'transparent',
@@ -989,6 +989,9 @@ export const AIStudioEditor: React.FC<AIStudioEditorProps> = ({
             {showAddObjectBar && (
               <div className="no-scrollbar" style={{ display: 'flex', gap: 5, overflowX: 'auto' }}>
                 {[
+                  { icon: '🎂', label: 'Tiệc sinh nhật', cmd: 'Make this his birthday party - Biến thành tiệc sinh nhật' },
+                  { icon: '🎄', label: 'Đêm Giáng sinh', cmd: 'Biến thành đêm Giáng sinh lung linh tuyết rơi' },
+                  { icon: '🎆', label: 'Đêm pháo hoa', cmd: 'Thêm pháo hoa rực rỡ bầu trời đêm' },
                   { icon: '🌸', label: 'Hoa anh đào', cmd: 'Thêm hoa anh đào rơi' },
                   { icon: '❄️', label: 'Tuyết rơi', cmd: 'Thêm tuyết rơi mùa đông' },
                   { icon: '🕊️', label: 'Chim bay', cmd: 'Thêm đàn chim bay' },

@@ -195,9 +195,16 @@ final class CameraAiLTDTests: XCTestCase {
             image: src,
             season: .winter,
             bokehStyle: .rainbow,
-            aperture: 1.4
+            aperture: 1.4,
+            nightography: true,
+            blueImage: true
         )
         XCTAssertEqual(Int(withEffects.size.width), 240)
         XCTAssertEqual(Int(withEffects.size.height), 320)
+
+        let (birthdayImg, birthdayMsg) = engine.addObjectToImage(image: src, command: "Make this his birthday party")
+        XCTAssertEqual(Int(birthdayImg.size.width), 240)
+        XCTAssertTrue(birthdayMsg.contains("Tiệc sinh nhật"))
+        XCTAssertTrue(FlagshipAIConfig().vivoBlueImage)
     }
 }

@@ -358,7 +358,37 @@ final class AIStudioEngine {
             upright.draw(in: CGRect(origin: .zero, size: size))
             let cg = ctx.cgContext
 
-            if low.contains("tuyết") || low.contains("snow") || low.contains("đông") {
+            if low.contains("sinh nhật") || low.contains("birthday") || low.contains("party") || low.contains("tiệc") {
+                label = "Photo Assist S26: Tiệc sinh nhật (bóng bay, cờ & ánh nến ấm)"
+                // Dây cờ tam giác & bóng bay đa sắc
+                let colors: [UIColor] = [.systemPink, .systemYellow, .systemCyan, .systemPurple, .systemGreen]
+                for i in 0..<9 {
+                    let fx = size.width * (CGFloat(i) + 0.5) / 9.0
+                    let fy = size.height * 0.06
+                    cg.setFillColor(colors[i % colors.count].withAlphaComponent(0.88).cgColor)
+                    cg.beginPath()
+                    cg.move(to: CGPoint(x: fx - size.width * 0.04, y: fy))
+                    cg.addLine(to: CGPoint(x: fx + size.width * 0.04, y: fy))
+                    cg.addLine(to: CGPoint(x: fx, y: fy + size.height * 0.055))
+                    cg.closePath()
+                    cg.fillPath()
+                }
+                let balloons: [(CGFloat, CGFloat, UIColor)] = [
+                    (0.14, 0.24, .systemPink), (0.86, 0.23, .systemCyan), (0.22, 0.17, .systemYellow), (0.78, 0.18, .systemPurple)
+                ]
+                for (bx, by, col) in balloons {
+                    let r = min(size.width, size.height) * 0.065
+                    cg.setFillColor(col.withAlphaComponent(0.82).cgColor)
+                    cg.fillEllipse(in: CGRect(x: size.width * bx - r * 0.85, y: size.height * by - r, width: r * 1.7, height: r * 2.0))
+                }
+                for i in 0..<45 {
+                    let cx = CGFloat((i * 97 + 13) % 1000) / 1000.0 * size.width
+                    let cy = CGFloat((i * 157 + 29) % 1000) / 1000.0 * size.height
+                    let cw = max(4, size.width * 0.01)
+                    cg.setFillColor(colors[i % colors.count].withAlphaComponent(0.75).cgColor)
+                    cg.fill(CGRect(x: cx, y: cy, width: cw, height: cw * 0.6))
+                }
+            } else if low.contains("tuyết") || low.contains("snow") || low.contains("đông") || low.contains("giáng sinh") {
                 label = "Tuyết rơi mùa đông"
                 for i in 0..<85 {
                     let x = CGFloat((i * 73 + 19) % 1000) / 1000.0 * size.width
@@ -421,14 +451,27 @@ final class AIStudioEngine {
         return (out, "Đã thêm: \(label)")
     }
 
-    /// Áp hiệu ứng Xóa phông Bokeh đa sắc / Tia ống kính & 4 Mùa AI trực tiếp vào ảnh chụp.
+    /// Áp hiệu ứng Xóa phông Bokeh đa sắc / Tia ống kính, 4 Mùa AI, Nightography F1.4 & BlueImage trực tiếp vào ảnh chụp.
     func applyLiveCameraEffects(
         image: UIImage,
         season: SeasonEffectOption,
         bokehStyle: BokehStyleOption?,
-        aperture: Double
+        aperture: Double,
+        nightography: Bool = false,
+        blueImage: Bool = false
     ) -> UIImage {
         var working = image.normalizedUp()
+        if (nightography || blueImage), let ci = CIImage(image: working) {
+            let cc = CIFilter.colorControls()
+            cc.inputImage = ci
+            cc.brightness = nightography ? 0.08 : 0.01
+            cc.contrast = blueImage ? 1.07 : 1.04
+            cc.saturation = blueImage ? 1.08 : 1.04
+            if let out = cc.outputImage?.cropped(to: ci.extent),
+               let cg = ciContext.createCGImage(out, from: ci.extent) {
+                working = UIImage(cgImage: cg, scale: 1.0, orientation: .up)
+            }
+        }
         let size = CGSize(width: working.size.width * working.scale, height: working.size.height * working.scale)
         guard size.width > 0, size.height > 0 else { return working }
 

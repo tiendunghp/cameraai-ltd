@@ -161,7 +161,7 @@ struct SettingsView: View {
                     Text(AdaptiveDeviceEngine.shared.tierDescription)
                         .font(.footnote)
                         .foregroundColor(.secondary)
-                    Text("Phiên bản: CameraAi.LTD v1.3.0")
+                    Text("Phiên bản: CameraAi.LTD v1.4.0 (4-Flagship AI)")
                         .font(.caption)
                         .foregroundColor(.secondary)
                 }

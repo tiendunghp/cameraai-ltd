@@ -15,9 +15,23 @@ enum CameraMode: String, CaseIterable, Identifiable {
 enum CaptureFormatOption: String, CaseIterable, Identifiable {
     case heif = "HEIF 12MP"
     case proRaw = "ProRAW 48MP"
+    case rawMultiFrame = "RAW Đa khung AI"
     case longExp = "Phơi sáng dài AI"
 
     var id: String { rawValue }
+}
+
+struct FlagshipAIConfig: Codable, Equatable {
+    var vivoBlueImage: Bool = true
+    var vivoSports60fps: Bool = false
+    var vivoCipaStabilizer: Bool = true
+    var xiaomiHyperAI: Bool = true
+    var xiaomiMechanicalRing: Bool = false
+    var sonyAlphaAssistant: Bool = true
+    var sonyRawMultiFrame: Bool = false
+    var sonyAutoFraming: Bool = false
+    var samsungNightography: Bool = false
+    var samsungImageEnhancer: Bool = true
 }
 
 enum SeasonEffectOption: String, CaseIterable, Identifiable {

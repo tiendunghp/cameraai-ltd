@@ -491,6 +491,146 @@ export function runAIAddObject(sourceImg: HTMLImageElement, command: string): { 
       ctx.ellipse(cx, cy, rw, rw * 0.32, 0, 0, Math.PI * 2);
       ctx.fill();
     }
+  } else if (/(sinh nhật|birthday|party|tiệc|bóng bay)/.test(low)) {
+    // SAMSUNG GALAXY S26 ULTRA — Photo Assist: "Make this his birthday party" / "Biến thành tiệc sinh nhật"
+    label = 'Photo Assist: Tiệc sinh nhật (bóng bay, pháo giấy & ánh nến ấm)';
+    ctx.save();
+    // 1. Hòa trộn ánh sáng ấm áp của buổi tiệc
+    ctx.globalCompositeOperation = 'soft-light';
+    const partyGlow = ctx.createRadialGradient(w * 0.5, h * 0.65, w * 0.05, w * 0.5, h * 0.5, Math.max(w, h) * 0.72);
+    partyGlow.addColorStop(0, 'rgba(255, 200, 110, 0.48)');
+    partyGlow.addColorStop(0.6, 'rgba(255, 130, 175, 0.22)');
+    partyGlow.addColorStop(1, 'rgba(40, 20, 60, 0.14)');
+    ctx.fillStyle = partyGlow;
+    ctx.fillRect(0, 0, w, h);
+    ctx.restore();
+
+    // 2. Dây cờ tam giác trang trí phía trên
+    const flagColors = ['#f43f5e', '#f59e0b', '#38bdf8', '#a855f7', '#10b981', '#ec4899'];
+    ctx.save();
+    ctx.strokeStyle = 'rgba(255,255,255,0.65)';
+    ctx.lineWidth = Math.max(1.5, w * 0.0025);
+    ctx.beginPath();
+    ctx.moveTo(0, h * 0.05);
+    ctx.quadraticCurveTo(w * 0.5, h * 0.14, w, h * 0.05);
+    ctx.stroke();
+    const flagCount = 11;
+    for (let i = 0; i < flagCount; i++) {
+      const t = (i + 0.5) / flagCount;
+      const fx = w * t;
+      const fy = h * (0.05 + 4 * t * (1 - t) * 0.045);
+      const fw = w * 0.062;
+      const fh = h * 0.055;
+      ctx.fillStyle = flagColors[i % flagColors.length];
+      ctx.globalAlpha = 0.88;
+      ctx.beginPath();
+      ctx.moveTo(fx - fw * 0.5, fy);
+      ctx.lineTo(fx + fw * 0.5, fy);
+      ctx.lineTo(fx, fy + fh);
+      ctx.closePath();
+      ctx.fill();
+    }
+    ctx.restore();
+
+    // 3. Bóng bay màu pastel & ánh sáng phản chiếu hai bên khung hình
+    const balloons = [
+      { x: 0.12, y: 0.25, r: 0.068, color: '#fb7185' },
+      { x: 0.21, y: 0.18, r: 0.058, color: '#fbbf24' },
+      { x: 0.86, y: 0.24, r: 0.066, color: '#38bdf8' },
+      { x: 0.78, y: 0.17, r: 0.054, color: '#c084fc' },
+      { x: 0.91, y: 0.36, r: 0.052, color: '#34d399' }
+    ];
+    for (const b of balloons) {
+      const bx = w * b.x;
+      const by = h * b.y;
+      const br = Math.min(w, h) * b.r;
+      ctx.save();
+      ctx.strokeStyle = 'rgba(255,255,255,0.55)';
+      ctx.lineWidth = Math.max(1.2, w * 0.002);
+      ctx.beginPath();
+      ctx.moveTo(bx, by + br * 1.15);
+      ctx.quadraticCurveTo(bx + br * 0.25, by + br * 2.1, bx - br * 0.1, by + br * 3.1);
+      ctx.stroke();
+
+      const bg = ctx.createRadialGradient(bx - br * 0.3, by - br * 0.35, br * 0.08, bx, by, br * 1.15);
+      bg.addColorStop(0, '#ffffff');
+      bg.addColorStop(0.28, b.color);
+      bg.addColorStop(1, 'rgba(20, 15, 35, 0.55)');
+      ctx.fillStyle = bg;
+      ctx.globalAlpha = 0.86;
+      ctx.beginPath();
+      ctx.ellipse(bx, by, br * 0.88, br * 1.08, 0, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.restore();
+    }
+
+    // 4. Pháo giấy (confetti) & bokeh nến ấm
+    for (let i = 0; i < 64; i++) {
+      const cx = (((i * 97 + 13) % 1000) / 1000) * w;
+      const cy = (((i * 157 + 29) % 1000) / 1000) * h;
+      const cw = Math.max(3, (4 + (i % 6)) * (w / 700));
+      ctx.save();
+      ctx.translate(cx, cy);
+      ctx.rotate(i * 0.7);
+      ctx.fillStyle = flagColors[i % flagColors.length];
+      ctx.globalAlpha = 0.75;
+      ctx.fillRect(-cw * 0.5, -cw * 0.28, cw, cw * 0.56);
+      ctx.restore();
+    }
+  } else if (/(giáng sinh|noel|christmas)/.test(low)) {
+    label = 'Photo Assist: Đêm Giáng sinh lung linh & tuyết rơi';
+    ctx.save();
+    ctx.globalCompositeOperation = 'screen';
+    for (let i = 0; i < 16; i++) {
+      const lx = w * ((i + 0.5) / 16);
+      const ly = h * (0.06 + Math.sin(i * 0.85) * 0.03);
+      const lr = Math.min(w, h) * 0.036;
+      const col = i % 2 === 0 ? 'rgba(255, 215, 110, 0.75)' : 'rgba(248, 113, 113, 0.65)';
+      const g = ctx.createRadialGradient(lx, ly, 1, lx, ly, lr);
+      g.addColorStop(0, '#fff');
+      g.addColorStop(0.35, col);
+      g.addColorStop(1, 'rgba(0,0,0,0)');
+      ctx.fillStyle = g;
+      ctx.fillRect(lx - lr, ly - lr, lr * 2, lr * 2);
+    }
+    ctx.restore();
+    for (let i = 0; i < 70; i++) {
+      const sx = (((i * 83 + 17) % 1000) / 1000) * w;
+      const sy = (((i * 149 + 31) % 1000) / 1000) * h;
+      const sr = Math.max(1.5, (2 + (i % 5)) * (w / 780));
+      ctx.fillStyle = 'rgba(255,255,255,0.78)';
+      ctx.beginPath();
+      ctx.arc(sx, sy, sr, 0, Math.PI * 2);
+      ctx.fill();
+    }
+  } else if (/(pháo hoa|firework|tết|giao thừa)/.test(low)) {
+    label = 'Photo Assist: Đêm pháo hoa rực rỡ';
+    const bursts = [
+      { x: 0.24, y: 0.22, color: '#fbbf24' },
+      { x: 0.74, y: 0.19, color: '#f472b6' },
+      { x: 0.52, y: 0.14, color: '#38bdf8' }
+    ];
+    ctx.save();
+    ctx.globalCompositeOperation = 'screen';
+    for (const b of bursts) {
+      const bx = w * b.x;
+      const by = h * b.y;
+      const rad = Math.min(w, h) * 0.15;
+      for (let ray = 0; ray < 18; ray++) {
+        const ang = (ray / 18) * Math.PI * 2;
+        const grad = ctx.createLinearGradient(bx, by, bx + Math.cos(ang) * rad, by + Math.sin(ang) * rad);
+        grad.addColorStop(0, '#ffffff');
+        grad.addColorStop(0.55, b.color);
+        grad.addColorStop(1, 'rgba(0,0,0,0)');
+        ctx.strokeStyle = grad;
+        ctx.lineWidth = Math.max(1.6, w * 0.003);
+        ctx.beginPath();
+        ctx.moveTo(bx, by);
+        ctx.lineTo(bx + Math.cos(ang) * rad, by + Math.sin(ang) * rad);
+        ctx.stroke();
+      }
+    }
+    ctx.restore();
   } else {
     // Mặc định: thêm tia nắng / bokeh lung linh
     label = 'Tia nắng & bokeh lấp lánh';
@@ -850,6 +990,32 @@ function runLocalVietnameseParser(
   if (/(xóa|xoá|bỏ người|dây điện|rác|erase|remove)/.test(low)) {
     triggerAction = 'eraser-hint';
     applied.push('Bật công cụ Xóa vật thể (tô lên vùng cần xóa)');
+  }
+  if (/(sinh nhật|birthday|party|tiệc|giáng sinh|noel|christmas|pháo hoa|firework)/.test(low)) {
+    triggerAction = 'add-object';
+    patch.temperature = clamp(current.temperature + 18, -100, 100);
+    patch.relightEnabled = true;
+    patch.relightWarmth = 24;
+    patch.relightIntensity = 52;
+    applied.push(`Photo Assist S26: ${clean}`);
+    return {
+      summary: applied.join(' • '),
+      engineUsed: 'AI Cục bộ',
+      patch,
+      addObjectPrompt: clean,
+      triggerAction
+    };
+  }
+  if (/(thêm|chèn|add|bỏ thêm|đặt thêm|vẽ thêm)/.test(low)) {
+    triggerAction = 'add-object';
+    applied.push(`Thêm vật thể: ${clean}`);
+    return {
+      summary: applied.join(' • '),
+      engineUsed: 'AI Cục bộ',
+      patch,
+      addObjectPrompt: clean,
+      triggerAction
+    };
   }
   if (/(mở rộng|expand|rộng khung|outpaint)/.test(low)) {
     triggerAction = 'expand';
