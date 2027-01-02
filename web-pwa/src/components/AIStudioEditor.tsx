@@ -37,8 +37,11 @@ import {
   runAIAddObject,
   runAIExpand,
   runMagicEraserInpaint,
-  runSmartUpscaleDenoise
+  runSmartUpscaleDenoise,
+  testGeminiConnection,
+  testOpenAIConnection
 } from '../engine/aiProcessor';
+import { SpeechSessionHandle, startVietnameseVoiceRecognition } from '../engine/voiceCommander';
 import { Haptics } from '../engine/haptics';
 import { RulerDial } from './RulerDial';
 
@@ -129,6 +132,9 @@ export const AIStudioEditor: React.FC<AIStudioEditorProps> = ({
   const [isProcessingAI, setIsProcessingAI] = useState(false);
   const [showApiModal, setShowApiModal] = useState(false);
   const [showAddObjectBar, setShowAddObjectBar] = useState(false);
+  const [testingApi, setTestingApi] = useState<'gemini' | 'openai' | null>(null);
+  const [apiTestMsg, setApiTestMsg] = useState<{ ok: boolean; message: string } | null>(null);
+  const voiceSessionRef = useRef<SpeechSessionHandle | null>(null);
 
   // Nhập lệnh giọng nói / văn bản
   const [promptInput, setPromptInput] = useState('');
@@ -427,44 +433,48 @@ export const AIStudioEditor: React.FC<AIStudioEditorProps> = ({
   };
 
   const toggleVoiceMic = () => {
-    const SpeechRec =
-      (window as unknown as { SpeechRecognition?: new () => SpeechRecognition; webkitSpeechRecognition?: new () => SpeechRecognition })
-        .SpeechRecognition ||
-      (window as unknown as { webkitSpeechRecognition?: new () => SpeechRecognition }).webkitSpeechRecognition;
-
-    if (!SpeechRec) {
-      flashStatus('Hãy gõ yêu cầu vào ô nhập hoặc chạm chọn mẫu prompt có sẵn');
-      return;
-    }
-
     if (isListening) {
+      voiceSessionRef.current?.stop();
+      voiceSessionRef.current = null;
       setIsListening(false);
       return;
     }
 
-    try {
-      const rec = new SpeechRec();
-      rec.lang = 'vi-VN';
-      rec.interimResults = false;
-      rec.maxAlternatives = 1;
-      setIsListening(true);
-      rec.onresult = (e: SpeechRecognitionEvent) => {
-        const transcript = e.results?.[0]?.[0]?.transcript || '';
+    setIsListening(true);
+    setAiStatus('🎙️ Đang nghe lệnh tiếng Việt (VD: "Biến thành tiệc sinh nhật", "Làm ảnh thẻ", "Hoàn tác", "Lưu ảnh")...');
+    voiceSessionRef.current = startVietnameseVoiceRecognition({
+      onInterim: (partial) => setPromptInput(partial),
+      onFinal: (transcript) => {
         setIsListening(false);
-        if (transcript) {
-          setPromptInput(transcript);
-          runPromptEdit(transcript);
+        voiceSessionRef.current = null;
+        const low = transcript.toLowerCase();
+        if (/(hoàn tác|quay lại bước|undo)/.test(low)) {
+          handleUndo();
+          flashStatus('🎙️ Đã hoàn tác bước trước');
+          return;
         }
-      };
-      rec.onerror = () => {
+        if (/(làm lại|redo)/.test(low)) {
+          handleRedo();
+          flashStatus('🎙️ Đã làm lại');
+          return;
+        }
+        if (/(lưu ảnh|xuất ảnh|save)/.test(low)) {
+          handleSave();
+          return;
+        }
+        setPromptInput(transcript);
+        runPromptEdit(transcript);
+      },
+      onError: (errMsg) => {
         setIsListening(false);
-        flashStatus('Không thu được giọng nói — bạn có thể gõ yêu cầu trực tiếp');
-      };
-      rec.onend = () => setIsListening(false);
-      rec.start();
-    } catch {
-      setIsListening(false);
-    }
+        voiceSessionRef.current = null;
+        flashStatus(errMsg, 3200);
+      },
+      onEnd: () => {
+        setIsListening(false);
+        voiceSessionRef.current = null;
+      }
+    });
   };
 
   // Tương tác trực tiếp trên vùng ảnh (Xóa vật thể / Kéo đèn 3D / Giữ so sánh ảnh gốc)
@@ -1492,8 +1502,30 @@ export const AIStudioEditor: React.FC<AIStudioEditorProps> = ({
             </div>
 
             <div>
-              <div style={{ fontSize: 11.5, fontWeight: 700, color: '#38bdf8', marginBottom: 5 }}>
-                Khóa API Google Gemini
+              <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: 5 }}>
+                <span style={{ fontSize: 11.5, fontWeight: 700, color: '#38bdf8' }}>Khóa API Google Gemini</span>
+                <button
+                  onClick={async () => {
+                    setTestingApi('gemini');
+                    setApiTestMsg(null);
+                    const res = await testGeminiConnection(settings.geminiApiKey);
+                    setApiTestMsg(res);
+                    setTestingApi(null);
+                  }}
+                  disabled={testingApi !== null}
+                  style={{
+                    padding: '3px 9px',
+                    borderRadius: 99,
+                    border: '1px solid rgba(56,189,248,0.55)',
+                    background: 'rgba(56,189,248,0.14)',
+                    color: '#7dd3fc',
+                    fontSize: 10,
+                    fontWeight: 700,
+                    cursor: 'pointer'
+                  }}
+                >
+                  {testingApi === 'gemini' ? 'Đang thử...' : 'Kiểm tra kết nối'}
+                </button>
               </div>
               <input
                 type="password"
@@ -1507,8 +1539,30 @@ export const AIStudioEditor: React.FC<AIStudioEditorProps> = ({
             </div>
 
             <div>
-              <div style={{ fontSize: 11.5, fontWeight: 700, color: '#34d399', marginBottom: 5 }}>
-                Khóa API ChatGPT (OpenAI)
+              <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: 5 }}>
+                <span style={{ fontSize: 11.5, fontWeight: 700, color: '#34d399' }}>Khóa API ChatGPT (OpenAI)</span>
+                <button
+                  onClick={async () => {
+                    setTestingApi('openai');
+                    setApiTestMsg(null);
+                    const res = await testOpenAIConnection(settings.openaiApiKey);
+                    setApiTestMsg(res);
+                    setTestingApi(null);
+                  }}
+                  disabled={testingApi !== null}
+                  style={{
+                    padding: '3px 9px',
+                    borderRadius: 99,
+                    border: '1px solid rgba(52,211,153,0.55)',
+                    background: 'rgba(52,211,153,0.14)',
+                    color: '#6ee7b7',
+                    fontSize: 10,
+                    fontWeight: 700,
+                    cursor: 'pointer'
+                  }}
+                >
+                  {testingApi === 'openai' ? 'Đang thử...' : 'Kiểm tra kết nối'}
+                </button>
               </div>
               <input
                 type="password"
@@ -1520,6 +1574,23 @@ export const AIStudioEditor: React.FC<AIStudioEditorProps> = ({
                 style={apiInputStyle}
               />
             </div>
+
+            {apiTestMsg && (
+              <div
+                style={{
+                  padding: '8px 10px',
+                  borderRadius: 10,
+                  border: apiTestMsg.ok ? '1px solid rgba(52,211,153,0.5)' : '1px solid rgba(248,113,113,0.5)',
+                  background: apiTestMsg.ok ? 'rgba(16,185,129,0.16)' : 'rgba(239,68,68,0.16)',
+                  color: apiTestMsg.ok ? '#a7f3d0' : '#fecaca',
+                  fontSize: 11,
+                  lineHeight: 1.4
+                }}
+              >
+                {apiTestMsg.ok ? '✓ ' : '⚠ '}
+                {apiTestMsg.message}
+              </div>
+            )}
 
             <div
               onClick={() =>

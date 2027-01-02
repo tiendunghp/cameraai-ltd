@@ -546,19 +546,209 @@ final class AIStudioEngine {
         }
 
         if season != .none {
-            let cmd: String
-            switch season {
-            case .spring: cmd = "hoa anh đào"
-            case .summer: cmd = "tia nắng"
-            case .autumn: cmd = "lá phong thu"
-            case .winter: cmd = "tuyết rơi đông"
-            case .none: cmd = ""
-            }
-            if !cmd.isEmpty {
-                working = addObjectToImage(image: working, command: cmd).0
-            }
+            working = renderRealisticSeasonOverlay(image: working, season: season)
         }
         return working
+    }
+
+    /// Kết xuất 4 Mùa AI chân thật trên iOS: sương khí hậu, lá/hoa/tuyết có bóng đổ tiếp xúc bám trên mặt đường & chủ thể.
+    private func renderRealisticSeasonOverlay(image: UIImage, season: SeasonEffectOption) -> UIImage {
+        let upright = image.normalizedUp()
+        let size = CGSize(width: upright.size.width * upright.scale, height: upright.size.height * upright.scale)
+        guard size.width > 0, size.height > 0 else { return upright }
+
+        let format = UIGraphicsImageRendererFormat()
+        format.scale = 1.0
+        format.opaque = true
+        let renderer = UIGraphicsImageRenderer(size: size, format: format)
+
+        return renderer.image { ctx in
+            upright.draw(in: CGRect(origin: .zero, size: size))
+            let cg = ctx.cgContext
+
+            switch season {
+            case .winter:
+                // Sương tuyết lạnh & phủ trắng mặt đường phía dưới
+                let frostColors = [
+                    UIColor(red: 0.92, green: 0.97, blue: 1.0, alpha: 0.0).cgColor,
+                    UIColor(red: 0.94, green: 0.98, blue: 1.0, alpha: 0.42).cgColor,
+                    UIColor(red: 1.0, green: 1.0, blue: 1.0, alpha: 0.62).cgColor
+                ] as CFArray
+                if let grad = CGGradient(colorsSpace: CGColorSpaceCreateDeviceRGB(), colors: frostColors, locations: [0, 0.55, 1]) {
+                    cg.drawLinearGradient(grad, start: CGPoint(x: 0, y: size.height * 0.72), end: CGPoint(x: 0, y: size.height), options: [])
+                }
+                // Đụn tuyết bám nhẹ vùng vai/chủ thể trung tâm & mặt đường
+                for i in 0..<24 {
+                    let gx = CGFloat((i * 89 + 23) % 1000) / 1000.0 * size.width
+                    let gy = size.height * (0.76 + CGFloat(i % 10) * 0.022)
+                    let rw = size.width * CGFloat(0.03 + Double(i % 4) * 0.014)
+                    cg.setFillColor(UIColor.white.withAlphaComponent(0.28).cgColor)
+                    cg.fillEllipse(in: CGRect(x: gx - rw, y: gy - rw * 0.22, width: rw * 2, height: rw * 0.44))
+                }
+                // Tuyết rơi 3 tầng độ sâu (mịn xa + bông mềm trung + bokeh sát ống kính)
+                for i in 0..<78 {
+                    let x = CGFloat((i * 73 + 19) % 1000) / 1000.0 * size.width
+                    let y = CGFloat((i * 137 + 41) % 1000) / 1000.0 * size.height
+                    let isBokeh = i >= 62
+                    let r = isBokeh ? size.width * CGFloat(0.016 + Double(i % 4) * 0.006) : size.width * CGFloat(0.002 + Double(i % 4) * 0.0014)
+                    cg.setFillColor(UIColor.white.withAlphaComponent(isBokeh ? 0.26 : 0.78).cgColor)
+                    cg.fillEllipse(in: CGRect(x: x - r, y: y - r, width: r * 2, height: r * 2))
+                }
+            case .autumn:
+                // Sắc thu ấm + thảm lá phong thu nén phối cảnh bám trên mặt đường kèm bóng đổ tiếp xúc
+                cg.setFillColor(UIColor(red: 0.9, green: 0.52, blue: 0.14, alpha: 0.14).cgColor)
+                cg.fill(CGRect(origin: .zero, size: size))
+                let autumnCols: [UIColor] = [
+                    UIColor(red: 0.82, green: 0.22, blue: 0.12, alpha: 0.88),
+                    UIColor(red: 0.92, green: 0.44, blue: 0.1, alpha: 0.86),
+                    UIColor(red: 0.95, green: 0.7, blue: 0.14, alpha: 0.86)
+                ]
+                for i in 0..<42 {
+                    let onGround = i < 24
+                    let x = CGFloat((i * 83 + 29) % 1000) / 1000.0 * size.width
+                    let y = onGround
+                        ? size.height * (0.76 + CGFloat(i % 12) * 0.018)
+                        : CGFloat((i * 149 + 17) % 1000) / 1000.0 * size.height * 0.78
+                    let s = size.width * CGFloat(0.014 + Double(i % 4) * 0.005)
+                    cg.saveGState()
+                    cg.translateBy(x: x, y: y)
+                    if onGround { cg.scaleBy(x: 1, y: 0.48) }
+                    cg.setFillColor(UIColor.black.withAlphaComponent(0.24).cgColor)
+                    cg.fillEllipse(in: CGRect(x: -s * 0.6, y: s * 0.15, width: s * 1.2, height: s * 0.5))
+                    cg.rotate(by: CGFloat(i) * 0.7)
+                    cg.setFillColor(autumnCols[i % autumnCols.count].cgColor)
+                    cg.fillEllipse(in: CGRect(x: -s, y: -s * 0.65, width: s * 2, height: s * 1.3))
+                    cg.restoreGState()
+                }
+            case .spring:
+                // Cánh hoa anh đào rải mặt đường & rơi mềm mại
+                cg.setFillColor(UIColor(red: 1.0, green: 0.86, blue: 0.92, alpha: 0.12).cgColor)
+                cg.fill(CGRect(origin: .zero, size: size))
+                for i in 0..<44 {
+                    let onGround = i < 22
+                    let x = CGFloat((i * 91 + 13) % 1000) / 1000.0 * size.width
+                    let y = onGround
+                        ? size.height * (0.77 + CGFloat(i % 11) * 0.019)
+                        : CGFloat((i * 139 + 21) % 1000) / 1000.0 * size.height * 0.8
+                    let s = size.width * CGFloat(0.009 + Double(i % 3) * 0.004)
+                    cg.saveGState()
+                    cg.translateBy(x: x, y: y)
+                    if onGround { cg.scaleBy(x: 1, y: 0.5) }
+                    cg.rotate(by: CGFloat(i) * 0.8)
+                    cg.setFillColor(UIColor(red: 1.0, green: 0.78, blue: 0.86, alpha: 0.84).cgColor)
+                    cg.fillEllipse(in: CGRect(x: -s, y: -s * 0.55, width: s * 2, height: s * 1.1))
+                    cg.restoreGState()
+                }
+            case .summer:
+                // Nắng khối vàng ấm góc trên phải & cánh hoa phượng rơi
+                let cx = size.width * 0.86
+                let cy = size.height * 0.1
+                let maxR = max(size.width, size.height) * 0.58
+                cg.setFillColor(UIColor(red: 1.0, green: 0.92, blue: 0.64, alpha: 0.22).cgColor)
+                cg.fillEllipse(in: CGRect(x: cx - maxR, y: cy - maxR, width: maxR * 2, height: maxR * 2))
+                for i in 0..<26 {
+                    let x = CGFloat((i * 97 + 19) % 1000) / 1000.0 * size.width
+                    let y = i < 14 ? size.height * (0.79 + CGFloat(i % 8) * 0.022) : CGFloat((i * 151) % 1000) / 1000.0 * size.height * 0.78
+                    let s = size.width * CGFloat(0.01 + Double(i % 3) * 0.004)
+                    cg.setFillColor(UIColor(red: 0.92, green: 0.22, blue: 0.14, alpha: 0.8).cgColor)
+                    cg.fillEllipse(in: CGRect(x: x - s, y: y - s * 0.5, width: s * 2, height: s))
+                }
+            case .none:
+                break
+            }
+        }
+    }
+
+    func sanitizeKey(_ raw: String) -> String {
+        let banned = CharacterSet.whitespacesAndNewlines.union(CharacterSet(charactersIn: "\"'`"))
+        return raw.components(separatedBy: banned).joined()
+    }
+
+    private func extractJSONDictionary(from rawText: String) -> [String: Any]? {
+        var cleaned = rawText.trimmingCharacters(in: .whitespacesAndNewlines)
+        if cleaned.hasPrefix("```") {
+            cleaned = cleaned.replacingOccurrences(of: "```json", with: "")
+                .replacingOccurrences(of: "```", with: "")
+                .trimmingCharacters(in: .whitespacesAndNewlines)
+        }
+        if let start = cleaned.firstIndex(of: "{"), let end = cleaned.lastIndex(of: "}") {
+            cleaned = String(cleaned[start...end])
+        }
+        guard let data = cleaned.data(using: .utf8),
+              let dict = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else {
+            return nil
+        }
+        if let nested = dict["patch"] as? [String: Any] {
+            var merged = nested
+            if let sum = dict["summary"] { merged["summary"] = sum }
+            return merged
+        }
+        return dict
+    }
+
+    func testGeminiConnection(apiKey rawKey: String) async -> (Bool, String) {
+        let key = sanitizeKey(rawKey)
+        guard key.count >= 12 else {
+            return (false, "Khóa API Gemini quá ngắn (bắt đầu bằng AIza...)")
+        }
+        let models = ["gemini-2.5-flash", "gemini-2.5-flash-lite", "gemini-2.0-flash"]
+        var lastErr = "Không kết nối được máy chủ Google Gemini"
+        for model in models {
+            guard let enc = key.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed),
+                  let url = URL(string: "https://generativelanguage.googleapis.com/v1beta/models/\(model):generateContent?key=\(enc)") else { continue }
+            var req = URLRequest(url: url)
+            req.httpMethod = "POST"
+            req.timeoutInterval = 15
+            req.setValue("application/json", forHTTPHeaderField: "Content-Type")
+            req.httpBody = try? JSONSerialization.data(withJSONObject: ["contents": [["parts": [["text": "OK"]]]]])
+            if let (_, resp) = try? await URLSession.shared.data(for: req),
+               let http = resp as? HTTPURLResponse {
+                if (200...299).contains(http.statusCode) {
+                    return (true, "Kết nối Google Gemini thành công (\(model))")
+                }
+                if http.statusCode == 400 || http.statusCode == 401 {
+                    return (false, "Khóa API Gemini không hợp lệ (HTTP \(http.statusCode))")
+                }
+                if http.statusCode == 429 {
+                    return (false, "Gemini tạm hết hạn mức miễn phí (429) — chờ 1 phút rồi thử lại")
+                }
+                lastErr = "Gemini báo lỗi HTTP \(http.statusCode)"
+            }
+        }
+        return (false, lastErr)
+    }
+
+    func testOpenAIConnection(apiKey rawKey: String) async -> (Bool, String) {
+        let key = sanitizeKey(rawKey)
+        guard key.count >= 15 else {
+            return (false, "Khóa API ChatGPT quá ngắn (bắt đầu bằng sk-...)")
+        }
+        let models = ["gpt-4o-mini", "gpt-4.1-mini", "gpt-4o"]
+        var lastErr = "Không kết nối được máy chủ OpenAI"
+        guard let url = URL(string: "https://api.openai.com/v1/chat/completions") else { return (false, lastErr) }
+        for model in models {
+            var req = URLRequest(url: url)
+            req.httpMethod = "POST"
+            req.timeoutInterval = 15
+            req.setValue("application/json", forHTTPHeaderField: "Content-Type")
+            req.setValue("Bearer \(key)", forHTTPHeaderField: "Authorization")
+            let body: [String: Any] = ["model": model, "max_tokens": 5, "messages": [["role": "user", "content": "OK"]]]
+            req.httpBody = try? JSONSerialization.data(withJSONObject: body)
+            if let (_, resp) = try? await URLSession.shared.data(for: req),
+               let http = resp as? HTTPURLResponse {
+                if (200...299).contains(http.statusCode) {
+                    return (true, "Kết nối ChatGPT thành công (\(model))")
+                }
+                if http.statusCode == 401 {
+                    return (false, "Khóa API ChatGPT (sk-...) không đúng (401)")
+                }
+                if http.statusCode == 429 {
+                    return (false, "Tài khoản OpenAI API chưa nạp Credit (429)")
+                }
+                lastErr = "ChatGPT báo lỗi HTTP \(http.statusCode)"
+            }
+        }
+        return (false, lastErr)
     }
 
     /// Gọi Google Gemini Vision / ChatGPT Vision (hoặc AI cục bộ) để Retouch ảnh theo prompt tiếng Việt
@@ -570,11 +760,11 @@ final class AIStudioEngine {
         geminiKey: String,
         openaiKey: String
     ) async -> (AIStudioEditState, String) {
-        let smallForAPI = image.resized(maxDimension: 1024)
+        let smallForAPI = image.resized(maxDimension: 640)
         let b64 = smallForAPI.jpegData(compressionQuality: 0.72)?.base64EncodedString()
 
         if provider == .gemini {
-            let trimmedKey = geminiKey.trimmingCharacters(in: .whitespacesAndNewlines)
+            let trimmedKey = sanitizeKey(geminiKey)
             if trimmedKey.count > 10 {
                 if let res = await callGeminiVision(prompt: prompt, base64Image: b64, apiKey: trimmedKey, current: current) {
                     return res
@@ -588,7 +778,7 @@ final class AIStudioEngine {
         }
 
         if provider == .openai {
-            let trimmedKey = openaiKey.trimmingCharacters(in: .whitespacesAndNewlines)
+            let trimmedKey = sanitizeKey(openaiKey)
             if trimmedKey.count > 10 {
                 if let res = await callOpenAIVision(prompt: prompt, base64Image: b64, apiKey: trimmedKey, current: current) {
                     return res
@@ -610,10 +800,7 @@ final class AIStudioEngine {
         apiKey: String,
         current: AIStudioEditState
     ) async -> (AIStudioEditState, String)? {
-        guard let encodedKey = apiKey.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed),
-              let url = URL(string: "https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key=\(encodedKey)") else {
-            return nil
-        }
+        guard let encodedKey = apiKey.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed) else { return nil }
         var parts: [[String: Any]] = [
             ["text": "Trả về DUY NHẤT JSON (các số trong khoảng -100..100): {\"summary\":\"tóm tắt tiếng Việt ngắn\",\"exposure\":0,\"contrast\":0,\"shadows\":0,\"highlights\":0,\"warmth\":0,\"saturation\":0,\"sharpness\":0,\"skinSmooth\":0,\"relightEnabled\":false}. Yêu cầu sửa ảnh: \(prompt)"]
         ]
@@ -624,24 +811,28 @@ final class AIStudioEngine {
             "contents": [["parts": parts]],
             "generationConfig": ["responseMimeType": "application/json"]
         ]
-        var req = URLRequest(url: url)
-        req.httpMethod = "POST"
-        req.timeoutInterval = 25
-        req.setValue("application/json", forHTTPHeaderField: "Content-Type")
-        req.httpBody = try? JSONSerialization.data(withJSONObject: body)
 
-        guard let (data, response) = try? await URLSession.shared.data(for: req),
-              let http = response as? HTTPURLResponse, (200...299).contains(http.statusCode),
-              let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
-              let candidates = json["candidates"] as? [[String: Any]],
-              let content = candidates.first?["content"] as? [String: Any],
-              let outParts = content["parts"] as? [[String: Any]],
-              let text = outParts.first?["text"] as? String,
-              let parsedData = text.data(using: .utf8),
-              let parsed = try? JSONSerialization.jsonObject(with: parsedData) as? [String: Any] else {
-            return nil
+        for model in ["gemini-2.5-flash", "gemini-2.5-flash-lite", "gemini-2.0-flash"] {
+            guard let url = URL(string: "https://generativelanguage.googleapis.com/v1beta/models/\(model):generateContent?key=\(encodedKey)") else { continue }
+            var req = URLRequest(url: url)
+            req.httpMethod = "POST"
+            req.timeoutInterval = 25
+            req.setValue("application/json", forHTTPHeaderField: "Content-Type")
+            req.httpBody = try? JSONSerialization.data(withJSONObject: body)
+
+            guard let (data, response) = try? await URLSession.shared.data(for: req),
+                  let http = response as? HTTPURLResponse, (200...299).contains(http.statusCode),
+                  let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+                  let candidates = json["candidates"] as? [[String: Any]],
+                  let content = candidates.first?["content"] as? [String: Any],
+                  let outParts = content["parts"] as? [[String: Any]],
+                  let text = outParts.first?["text"] as? String,
+                  let parsed = extractJSONDictionary(from: text) else {
+                continue
+            }
+            return applyParsedJSON(parsed, prefix: "Gemini AI", current: current)
         }
-        return applyParsedJSON(parsed, prefix: "Gemini AI", current: current)
+        return nil
     }
 
     private func callOpenAIVision(
@@ -655,32 +846,34 @@ final class AIStudioEngine {
         if let base64Image {
             userContent.append(["type": "image_url", "image_url": ["url": "data:image/jpeg;base64,\(base64Image)", "detail": "low"]])
         }
-        let body: [String: Any] = [
-            "model": "gpt-4o-mini",
-            "response_format": ["type": "json_object"],
-            "messages": [
-                ["role": "system", "content": "Trả về DUY NHẤT JSON (các số trong khoảng -100..100): {\"summary\":\"tóm tắt tiếng Việt ngắn\",\"exposure\":0,\"contrast\":0,\"shadows\":0,\"highlights\":0,\"warmth\":0,\"saturation\":0,\"sharpness\":0,\"skinSmooth\":0,\"relightEnabled\":false}"],
-                ["role": "user", "content": userContent]
+        for model in ["gpt-4o-mini", "gpt-4.1-mini", "gpt-4o"] {
+            let body: [String: Any] = [
+                "model": model,
+                "response_format": ["type": "json_object"],
+                "messages": [
+                    ["role": "system", "content": "Trả về DUY NHẤT JSON (các số trong khoảng -100..100): {\"summary\":\"tóm tắt tiếng Việt ngắn\",\"exposure\":0,\"contrast\":0,\"shadows\":0,\"highlights\":0,\"warmth\":0,\"saturation\":0,\"sharpness\":0,\"skinSmooth\":0,\"relightEnabled\":false}"],
+                    ["role": "user", "content": userContent]
+                ]
             ]
-        ]
-        var req = URLRequest(url: url)
-        req.httpMethod = "POST"
-        req.timeoutInterval = 25
-        req.setValue("application/json", forHTTPHeaderField: "Content-Type")
-        req.setValue("Bearer \(apiKey)", forHTTPHeaderField: "Authorization")
-        req.httpBody = try? JSONSerialization.data(withJSONObject: body)
+            var req = URLRequest(url: url)
+            req.httpMethod = "POST"
+            req.timeoutInterval = 25
+            req.setValue("application/json", forHTTPHeaderField: "Content-Type")
+            req.setValue("Bearer \(apiKey)", forHTTPHeaderField: "Authorization")
+            req.httpBody = try? JSONSerialization.data(withJSONObject: body)
 
-        guard let (data, response) = try? await URLSession.shared.data(for: req),
-              let http = response as? HTTPURLResponse, (200...299).contains(http.statusCode),
-              let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
-              let choices = json["choices"] as? [[String: Any]],
-              let msg = choices.first?["message"] as? [String: Any],
-              let text = msg["content"] as? String,
-              let parsedData = text.data(using: .utf8),
-              let parsed = try? JSONSerialization.jsonObject(with: parsedData) as? [String: Any] else {
-            return nil
+            guard let (data, response) = try? await URLSession.shared.data(for: req),
+                  let http = response as? HTTPURLResponse, (200...299).contains(http.statusCode),
+                  let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+                  let choices = json["choices"] as? [[String: Any]],
+                  let msg = choices.first?["message"] as? [String: Any],
+                  let text = msg["content"] as? String,
+                  let parsed = extractJSONDictionary(from: text) else {
+                continue
+            }
+            return applyParsedJSON(parsed, prefix: "ChatGPT", current: current)
         }
-        return applyParsedJSON(parsed, prefix: "ChatGPT", current: current)
+        return nil
     }
 
     private func clampEdit(_ value: Double, min minVal: Double = -100, max maxVal: Double = 100) -> Double {

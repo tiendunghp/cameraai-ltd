@@ -1,8 +1,9 @@
-import React from 'react';
+import React, { useState } from 'react';
 import { X, Hand, MapPin, Cpu, Sparkles, Sliders, Volume2 } from 'lucide-react';
 import { AppSettings, GeoStampData } from '../types';
 import { detectDeviceCapabilities } from '../engine/deviceProfile';
 import { toDateTimeLocalString } from '../engine/watermark';
+import { testGeminiConnection, testOpenAIConnection } from '../engine/aiProcessor';
 
 interface SettingsSheetProps {
   settings: AppSettings;
@@ -18,6 +19,19 @@ export const SettingsSheet: React.FC<SettingsSheetProps> = ({
   onClose
 }) => {
   const device = detectDeviceCapabilities(settings.deviceTierOverride);
+  const [testingProvider, setTestingProvider] = useState<'gemini' | 'openai' | null>(null);
+  const [testResult, setTestResult] = useState<{ ok: boolean; message: string } | null>(null);
+
+  const handleTestKey = async (provider: 'gemini' | 'openai') => {
+    setTestingProvider(provider);
+    setTestResult(null);
+    const res =
+      provider === 'gemini'
+        ? await testGeminiConnection(settings.geminiApiKey)
+        : await testOpenAIConnection(settings.openaiApiKey);
+    setTestResult(res);
+    setTestingProvider(null);
+  };
 
   const patch = (p: Partial<AppSettings>) => onChange({ ...settings, ...p });
   const patchWatermark = (p: Partial<AppSettings['watermark']>) =>
@@ -299,8 +313,15 @@ export const SettingsSheet: React.FC<SettingsSheetProps> = ({
 
           <div style={{ display: 'flex', flexDirection: 'column', gap: 8, marginBottom: 6 }}>
             <div>
-              <div style={{ fontSize: 11, color: '#38bdf8', fontWeight: 600, marginBottom: 4 }}>
-                Khóa API Google Gemini
+              <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: 4 }}>
+                <span style={{ fontSize: 11, color: '#38bdf8', fontWeight: 600 }}>Khóa API Google Gemini</span>
+                <button
+                  onClick={() => handleTestKey('gemini')}
+                  disabled={testingProvider !== null}
+                  style={testBtnStyle('#38bdf8')}
+                >
+                  {testingProvider === 'gemini' ? 'Đang kiểm tra...' : 'Kiểm tra Gemini'}
+                </button>
               </div>
               <input
                 type="password"
@@ -312,8 +333,15 @@ export const SettingsSheet: React.FC<SettingsSheetProps> = ({
             </div>
 
             <div>
-              <div style={{ fontSize: 11, color: '#34d399', fontWeight: 600, marginBottom: 4 }}>
-                Khóa API ChatGPT (OpenAI)
+              <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: 4 }}>
+                <span style={{ fontSize: 11, color: '#34d399', fontWeight: 600 }}>Khóa API ChatGPT (OpenAI)</span>
+                <button
+                  onClick={() => handleTestKey('openai')}
+                  disabled={testingProvider !== null}
+                  style={testBtnStyle('#34d399')}
+                >
+                  {testingProvider === 'openai' ? 'Đang kiểm tra...' : 'Kiểm tra ChatGPT'}
+                </button>
               </div>
               <input
                 type="password"
@@ -323,6 +351,23 @@ export const SettingsSheet: React.FC<SettingsSheetProps> = ({
                 style={keyInputStyle}
               />
             </div>
+
+            {testResult && (
+              <div
+                style={{
+                  padding: '8px 10px',
+                  borderRadius: 10,
+                  border: testResult.ok ? '1px solid rgba(52,211,153,0.48)' : '1px solid rgba(248,113,113,0.5)',
+                  background: testResult.ok ? 'rgba(16,185,129,0.16)' : 'rgba(239,68,68,0.16)',
+                  color: testResult.ok ? '#a7f3d0' : '#fecaca',
+                  fontSize: 11,
+                  lineHeight: 1.4
+                }}
+              >
+                {testResult.ok ? '✓ ' : '⚠ '}
+                {testResult.message}
+              </div>
+            )}
           </div>
 
           <ToggleRow
@@ -421,7 +466,7 @@ export const SettingsSheet: React.FC<SettingsSheetProps> = ({
           }}
         >
           <Sliders size={12} />
-          <span>CameraAi.LTD v1.4.0 • Flagship 4-Hãng AI &amp; Studio AI</span>
+          <span>CameraAi.LTD v1.5.0 • 4 Mùa Chân Thật • Voice AI • Gemini &amp; ChatGPT</span>
           <Volume2 size={12} />
         </div>
       </div>
@@ -447,6 +492,17 @@ const keyInputStyle: React.CSSProperties = {
   fontSize: 12,
   outline: 'none'
 };
+
+const testBtnStyle = (color: string): React.CSSProperties => ({
+  padding: '3px 9px',
+  borderRadius: 99,
+  border: `1px solid ${color}80`,
+  background: `${color}1f`,
+  color,
+  fontSize: 10,
+  fontWeight: 700,
+  cursor: 'pointer'
+});
 
 const SectionHeader: React.FC<{ icon: React.ReactNode; title: string }> = ({ icon, title }) => (
   <div

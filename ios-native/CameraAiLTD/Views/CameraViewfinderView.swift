@@ -428,6 +428,24 @@ struct CameraViewfinderView: View {
                                         .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 12))
                                     }
                                     Spacer()
+                                    // Nút Ra lệnh Giọng nói toàn diện ngay vùng ngón cái
+                                    Button {
+                                        HapticsManager.shared.dialTick(enabled: app.hapticsEnabled)
+                                        bgVoice.toggleListening { spoken in
+                                            executeNativeVoiceCommand(spoken)
+                                        }
+                                    } label: {
+                                        HStack(spacing: 4) {
+                                            Image(systemName: bgVoice.isListening ? "mic.fill" : "mic")
+                                                .font(.system(size: 11, weight: .bold))
+                                            Text(bgVoice.isListening ? "Đang nghe..." : "Giọng nói")
+                                                .font(.system(size: 10.5, weight: .bold))
+                                        }
+                                        .foregroundColor(bgVoice.isListening ? .white : Color.green)
+                                        .padding(.horizontal, 10)
+                                        .padding(.vertical, 6)
+                                        .background(bgVoice.isListening ? Color.red.opacity(0.85) : Color.black.opacity(0.65), in: Capsule())
+                                    }
                                 }
                             }
                         }
@@ -1180,6 +1198,61 @@ struct CameraViewfinderView: View {
         guard let idx = all.firstIndex(where: { $0.id == camera.selectedProfile.id }) else { return }
         let nextIdx = next ? (idx + 1) % all.count : (idx - 1 + all.count) % all.count
         applyProfile(all[nextIdx])
+    }
+
+    private func executeNativeVoiceCommand(_ raw: String) {
+        let low = raw.lowercased()
+        if low.contains("chụp") || low.contains("shoot") {
+            showToast("🎙️ Chụp ảnh ngay")
+            handleShutterTap()
+            return
+        }
+        if low.contains("quay phim") || low.contains("quay video") {
+            selectedMode = .video
+            showToast("🎙️ Bắt đầu quay phim")
+            handleShutterTap()
+            return
+        }
+        if low.contains("đổi camera") || low.contains("đảo camera") || low.contains("camera trước") {
+            camera.flipCamera()
+            showToast("🎙️ Đã đảo camera")
+            return
+        }
+        if low.contains("đông") || low.contains("tuyết") {
+            selectedMode = .seasons; activeSeason = .winter; showToast("🎙️ Mùa Đông tuyết rơi")
+        } else if low.contains("thu") || low.contains("lá phong") {
+            selectedMode = .seasons; activeSeason = .autumn; showToast("🎙️ Mùa Thu lá phong")
+        } else if low.contains("xuân") || low.contains("anh đào") {
+            selectedMode = .seasons; activeSeason = .spring; showToast("🎙️ Mùa Xuân hoa anh đào")
+        } else if low.contains("hè") || low.contains("hạ") {
+            selectedMode = .seasons; activeSeason = .summer; showToast("🎙️ Mùa Hè nắng vàng")
+        } else if low.contains("xóa phông") || low.contains("chân dung") {
+            selectedMode = .portrait; showToast("🎙️ Chế độ Xóa phông")
+        } else if low.contains("bám mắt") {
+            camera.tracker.isEnabled = !low.contains("tắt")
+            showToast(camera.tracker.isEnabled ? "🎙️ Đã bật Bám mắt AI" : "🎙️ Đã tắt Bám mắt AI")
+        } else if low.contains("vòng xoay") || low.contains("cơ học") {
+            flagship.xiaomiMechanicalRing = !low.contains("tắt")
+            showToast("🎙️ Vòng xoay cơ học Xiaomi")
+        } else if low.contains("tạo dáng") {
+            showPoseGuide = !low.contains("tắt")
+            if low.contains("ngồi") { poseCategory = .sitting }
+            else if low.contains("hoa") { poseCategory = .flowers }
+            else if low.contains("cầu thang") { poseCategory = .stairs }
+            else if low.contains("nhóm") { poseCategory = .group }
+            else { poseCategory = .standing }
+            showToast("🎙️ Tạo dáng: \(poseCategory.rawValue)")
+        } else if low.contains("leica"), let p = FilmProfile.catalog.first(where: { $0.id == "leica-classic" }) {
+            applyProfile(p); showToast("🎙️ Màu Leica Classic")
+        } else if low.contains("fuji"), let p = FilmProfile.catalog.first(where: { $0.id == "fuji-classic-chrome" }) {
+            applyProfile(p); showToast("🎙️ Màu Fuji Classic Chrome")
+        } else if low.contains("zoom 5") || low.contains("200mm") {
+            camera.setZoom(5.0); showToast("🎙️ Zoom 5x Tele")
+        } else if low.contains("zoom 2") || low.contains("85mm") {
+            camera.setZoom(2.0); showToast("🎙️ Zoom 2x Chân dung")
+        } else {
+            showToast("🎙️ Đã nhận: \(raw)")
+        }
     }
 }
 

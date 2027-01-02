@@ -82,6 +82,11 @@ import {
 } from '../engine/flagshipAI';
 import { MechanicalRingDial, MechanicalRingTarget } from './MechanicalRingDial';
 import { FlagshipAIHubSheet } from './FlagshipAIHubSheet';
+import {
+  SpeechSessionHandle,
+  parseGlobalCameraVoiceCommand,
+  startVietnameseVoiceRecognition
+} from '../engine/voiceCommander';
 
 interface CameraViewfinderProps {
   settings: AppSettings;
@@ -239,6 +244,13 @@ export const CameraViewfinder: React.FC<CameraViewfinderProps> = ({
   const [ringTarget, setRingTarget] = useState<MechanicalRingTarget>('ZOOM');
   const [alphaSuggestion, setAlphaSuggestion] = useState<AlphaAssistantSuggestion | null>(null);
   const [alphaDismissedScene, setAlphaDismissedScene] = useState<string>('');
+
+  // ── ĐIỀU KHIỂN GIỌNG NÓI TOÀN DIỆN (HANDS-FREE VOICE COMMANDER) ──
+  const [isVoiceActive, setIsVoiceActive] = useState(false);
+  const [showVoiceSheet, setShowVoiceSheet] = useState(false);
+  const [voiceDraft, setVoiceDraft] = useState('');
+  const [voiceFeedback, setVoiceFeedback] = useState<string | null>(null);
+  const globalVoiceRef = useRef<SpeechSessionHandle | null>(null);
 
   const displayCanvasRef = useRef<HTMLCanvasElement>(null);
   const sourceCanvasRef = useRef<HTMLCanvasElement | null>(null);
@@ -460,9 +472,9 @@ export const CameraViewfinder: React.FC<CameraViewfinderProps> = ({
           );
         }
 
-        // 2c. Biến đổi 4 Mùa AI (hoa riêng theo mùa & tuyết rơi kiểu Vivo)
+        // 2c. Biến đổi 4 Mùa AI chân thật (lá/hoa/tuyết bám thật lên chủ thể & phủ mặt đường từ glCanvas)
         if (st.seasonEffect !== 'none') {
-          applyFourSeasonsEffect(dctx, displayCanvas.width, displayCanvas.height, st.seasonEffect, tSec);
+          applyFourSeasonsEffect(dctx, displayCanvas.width, displayCanvas.height, st.seasonEffect, tSec, glCanvas);
         }
 
         // 2d. Chèn Logo, Tên dự án & Ghi chú trực tiếp lên màn hình và video quay
@@ -939,6 +951,109 @@ export const CameraViewfinder: React.FC<CameraViewfinderProps> = ({
               ? 'LOG 4K60'
               : format.split(' ')[0];
 
+  const executeGlobalVoiceCommand = useCallback(
+    (spokenText: string) => {
+      const cmd = parseGlobalCameraVoiceCommand(spokenText);
+      Haptics.aiSuccess(settings.hapticsEnabled);
+      setVoiceFeedback(cmd.summary);
+      showToast(`🎙️ ${cmd.summary}`);
+
+      if (cmd.setMode) setMode(cmd.setMode);
+      if (cmd.setSeason !== undefined) setSeasonEffect(cmd.setSeason);
+      if (cmd.setBackground !== undefined) setLiveBackground(cmd.setBackground);
+      if (cmd.setProfileId) selectProfile(getProfileById(cmd.setProfileId));
+      if (cmd.setZoom !== undefined) setZoom(cmd.setZoom);
+      if (cmd.setTracking !== undefined) {
+        setTrackingEnabled(cmd.setTracking);
+        if (cmd.setTracking && glCanvasRef.current && trackerRef.current) {
+          trackerRef.current.reset();
+          setTrackingState(trackerRef.current.autoLockSubject(glCanvasRef.current));
+        } else {
+          trackerRef.current?.reset();
+          setTrackingState((s) => ({ ...s, enabled: false, status: 'idle' }));
+        }
+      }
+      if (cmd.setPoseCategory) {
+        if (cmd.setPoseCategory === 'off') {
+          setActivePose(null);
+        } else {
+          setActivePoseCat(cmd.setPoseCategory);
+          const firstPose = POSE_TEMPLATES.find((p) => p.category === cmd.setPoseCategory) || null;
+          setActivePose(firstPose);
+        }
+      }
+      if (
+        cmd.setMechanicalRing !== undefined ||
+        cmd.setSports60fps !== undefined ||
+        cmd.setNightography !== undefined ||
+        cmd.setCipa !== undefined ||
+        cmd.setAutoFraming !== undefined ||
+        cmd.setRawMultiFrame !== undefined
+      ) {
+        setFlagship((prev) => ({
+          ...prev,
+          ...(cmd.setMechanicalRing !== undefined ? { xiaomiMechanicalRing: cmd.setMechanicalRing } : {}),
+          ...(cmd.setSports60fps !== undefined ? { vivoSports60fps: cmd.setSports60fps } : {}),
+          ...(cmd.setNightography !== undefined ? { samsungNightography: cmd.setNightography } : {}),
+          ...(cmd.setCipa !== undefined ? { vivoCipaStabilizer: cmd.setCipa } : {}),
+          ...(cmd.setAutoFraming !== undefined ? { sonyAutoFraming: cmd.setAutoFraming } : {}),
+          ...(cmd.setRawMultiFrame !== undefined ? { sonyRawMultiFrame: cmd.setRawMultiFrame } : {})
+        }));
+      }
+      if (cmd.flipCamera) camera.flipCamera();
+      if (cmd.toggleFlash) camera.toggleTorch();
+      if (cmd.openSettings) onOpenSettings();
+      if (cmd.openGallery) onOpenGallery();
+      if (cmd.openFlagshipHub) setShowFlagshipHub(true);
+      if (cmd.stopVideo && isRecording) stopVideoRecording();
+      if (cmd.startVideo && !isRecording) window.setTimeout(() => startVideoRecording(), 180);
+      if (cmd.capturePhoto) window.setTimeout(() => capturePhoto(), 180);
+    },
+    [
+      settings.hapticsEnabled,
+      showToast,
+      selectProfile,
+      camera,
+      onOpenSettings,
+      onOpenGallery,
+      isRecording,
+      stopVideoRecording,
+      startVideoRecording,
+      capturePhoto
+    ]
+  );
+
+  const toggleGlobalVoiceMic = useCallback(() => {
+    if (isVoiceActive) {
+      globalVoiceRef.current?.stop();
+      globalVoiceRef.current = null;
+      setIsVoiceActive(false);
+      return;
+    }
+    Haptics.dialTick(settings.hapticsEnabled);
+    setShowVoiceSheet(true);
+    setIsVoiceActive(true);
+    setVoiceFeedback('Đang nghe giọng nói tiếng Việt...');
+    globalVoiceRef.current = startVietnameseVoiceRecognition({
+      onInterim: (t) => setVoiceDraft(t),
+      onFinal: (t) => {
+        setIsVoiceActive(false);
+        globalVoiceRef.current = null;
+        setVoiceDraft(t);
+        executeGlobalVoiceCommand(t);
+      },
+      onError: (errMsg) => {
+        setIsVoiceActive(false);
+        globalVoiceRef.current = null;
+        setVoiceFeedback(errMsg);
+      },
+      onEnd: () => {
+        setIsVoiceActive(false);
+        globalVoiceRef.current = null;
+      }
+    });
+  }, [isVoiceActive, settings.hapticsEnabled, executeGlobalVoiceCommand]);
+
   return (
     <div
       style={{
@@ -1298,34 +1413,71 @@ export const CameraViewfinder: React.FC<CameraViewfinderProps> = ({
           </div>
         </div>
 
-        {/* Nút Bật Camera góc dưới phải khi chạy khung cảnh mẫu */}
-        {!camera.isLiveCamera && !isDraggingControl && (
-          <button
-            onPointerDown={(e) => e.stopPropagation()}
-            onClick={(e) => {
-              e.stopPropagation();
-              camera.retryCamera();
-            }}
-            className="glass-pill"
+        {/* Cụm nút nhanh góc dưới phải (Vùng ngón cái): Ra lệnh Giọng nói & Bật Camera */}
+        {!isDraggingControl && (
+          <div
             style={{
               position: 'absolute',
               bottom: 10,
               right: 10,
-              padding: '4px 9px',
-              borderRadius: 99,
-              fontSize: 10,
-              fontWeight: 600,
-              color: '#38bdf8',
               display: 'flex',
-              alignItems: 'center',
-              gap: 4,
-              cursor: 'pointer',
-              zIndex: 15
+              flexDirection: 'column',
+              alignItems: 'flex-end',
+              gap: 6,
+              zIndex: 16
             }}
           >
-            <Camera size={11} />
-            Bật Camera
-          </button>
+            <button
+              onPointerDown={(e) => e.stopPropagation()}
+              onClick={(e) => {
+                e.stopPropagation();
+                toggleGlobalVoiceMic();
+              }}
+              className="glass-pill"
+              style={{
+                padding: '6px 10px',
+                borderRadius: 99,
+                fontSize: 10.5,
+                fontWeight: 700,
+                borderColor: isVoiceActive ? '#ef4444' : 'rgba(52,211,153,0.65)',
+                background: isVoiceActive ? 'rgba(239,68,68,0.34)' : 'rgba(10,24,20,0.82)',
+                color: isVoiceActive ? '#fecaca' : '#6ee7b7',
+                display: 'inline-flex',
+                alignItems: 'center',
+                gap: 5,
+                cursor: 'pointer',
+                boxShadow: '0 4px 14px rgba(0,0,0,0.45)'
+              }}
+            >
+              {isVoiceActive ? <MicOff size={12} /> : <Mic size={12} />}
+              <span>{isVoiceActive ? 'Đang nghe...' : 'Giọng nói'}</span>
+            </button>
+
+            {!camera.isLiveCamera && (
+              <button
+                onPointerDown={(e) => e.stopPropagation()}
+                onClick={(e) => {
+                  e.stopPropagation();
+                  camera.retryCamera();
+                }}
+                className="glass-pill"
+                style={{
+                  padding: '4px 9px',
+                  borderRadius: 99,
+                  fontSize: 10,
+                  fontWeight: 600,
+                  color: '#38bdf8',
+                  display: 'flex',
+                  alignItems: 'center',
+                  gap: 4,
+                  cursor: 'pointer'
+                }}
+              >
+                <Camera size={11} />
+                Bật Camera
+              </button>
+            )}
+          </div>
         )}
 
         {/* Sony Xperia 1 VIII — Trợ lý sáng tạo AI Camera Assistant (1 chạm áp dụng màu + tiêu cự + chế độ) */}
@@ -2455,6 +2607,147 @@ export const CameraViewfinder: React.FC<CameraViewfinderProps> = ({
             >
               Xong &amp; Hiển thị lên khung ảnh
             </button>
+          </div>
+        </div>
+      )}
+
+      {/* ══════════════════════════════════════════════════
+          BẢNG RA LỆNH GIỌNG NÓI TOÀN DIỆN (HANDS-FREE VOICE COMMANDER)
+         ══════════════════════════════════════════════════ */}
+      {showVoiceSheet && (
+        <div style={sheetBackdropStyle} onClick={() => setShowVoiceSheet(false)}>
+          <div className="glass-sheet no-scrollbar" style={sheetBodyStyle} onClick={(e) => e.stopPropagation()}>
+            <div style={sheetHandleStyle} />
+            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8 }}>
+              <div style={{ fontSize: 14.5, fontWeight: 700, display: 'flex', alignItems: 'center', gap: 6 }}>
+                <Mic size={15} color="#34d399" />
+                <span>Điều khiển toàn bộ Camera bằng Giọng nói</span>
+              </div>
+              <button
+                onClick={() => {
+                  globalVoiceRef.current?.stop();
+                  setIsVoiceActive(false);
+                  setShowVoiceSheet(false);
+                }}
+                style={{ ...closeCircleBtn, flexShrink: 0 }}
+              >
+                <X size={15} />
+              </button>
+            </div>
+
+            <div style={{ display: 'flex', gap: 7, alignItems: 'center' }}>
+              <button
+                onClick={toggleGlobalVoiceMic}
+                style={{
+                  width: 42,
+                  height: 42,
+                  borderRadius: '50%',
+                  border: 'none',
+                  background: isVoiceActive ? '#ef4444' : 'linear-gradient(135deg, #10b981, #059669)',
+                  color: '#fff',
+                  display: 'grid',
+                  placeItems: 'center',
+                  flexShrink: 0,
+                  cursor: 'pointer',
+                  boxShadow: isVoiceActive ? '0 0 18px rgba(239,68,68,0.6)' : '0 0 14px rgba(16,185,129,0.4)'
+                }}
+                title="Chạm để nói lệnh tiếng Việt"
+              >
+                {isVoiceActive ? <MicOff size={17} /> : <Mic size={17} />}
+              </button>
+              <input
+                type="text"
+                value={voiceDraft}
+                onChange={(e) => setVoiceDraft(e.target.value)}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter' && voiceDraft.trim()) {
+                    executeGlobalVoiceCommand(voiceDraft);
+                    setShowVoiceSheet(false);
+                  }
+                }}
+                placeholder='Nói hoặc gõ: "Mùa đông tuyết rơi", "Màu Leica", "Chụp ảnh"...'
+                style={{ ...stampInputStyle, flex: 1 }}
+              />
+              <button
+                onClick={() => {
+                  if (voiceDraft.trim()) {
+                    executeGlobalVoiceCommand(voiceDraft);
+                    setShowVoiceSheet(false);
+                  }
+                }}
+                style={{
+                  height: 38,
+                  padding: '0 13px',
+                  borderRadius: 10,
+                  border: 'none',
+                  background: '#f5b82e',
+                  color: '#000',
+                  fontSize: 12,
+                  fontWeight: 800,
+                  cursor: 'pointer',
+                  flexShrink: 0
+                }}
+              >
+                Chạy
+              </button>
+            </div>
+
+            {voiceFeedback && (
+              <div
+                style={{
+                  padding: '7px 10px',
+                  borderRadius: 10,
+                  background: 'rgba(16,185,129,0.14)',
+                  border: '1px solid rgba(52,211,153,0.35)',
+                  color: '#a7f3d0',
+                  fontSize: 11.2,
+                  lineHeight: 1.4
+                }}
+              >
+                🎙️ {voiceFeedback}
+              </div>
+            )}
+
+            <div style={{ fontSize: 11, color: 'rgba(255,255,255,0.6)', fontWeight: 600 }}>
+              Chạm nhanh hoặc đọc to lệnh:
+            </div>
+            <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6 }}>
+              {[
+                'Chụp ảnh ngay',
+                'Mùa đông tuyết rơi',
+                'Mùa thu lá phong',
+                'Mùa xuân hoa anh đào',
+                'Xóa phông chân dung',
+                'Màu Leica Classic',
+                'Bật bám mắt AI',
+                'Tạo dáng chụp với hoa',
+                'Đổi nền biển hoàng hôn',
+                'Bật vòng xoay cơ học',
+                'Bật quay đêm Nightography',
+                'Zoom 85mm'
+              ].map((sample) => (
+                <button
+                  key={sample}
+                  onClick={() => {
+                    setVoiceDraft(sample);
+                    executeGlobalVoiceCommand(sample);
+                    setShowVoiceSheet(false);
+                  }}
+                  style={{
+                    padding: '6px 10px',
+                    borderRadius: 99,
+                    border: '1px solid rgba(255,255,255,0.14)',
+                    background: 'rgba(255,255,255,0.06)',
+                    color: '#e2e8f0',
+                    fontSize: 10.8,
+                    fontWeight: 600,
+                    cursor: 'pointer'
+                  }}
+                >
+                  “{sample}”
+                </button>
+              ))}
+            </div>
           </div>
         </div>
       )}

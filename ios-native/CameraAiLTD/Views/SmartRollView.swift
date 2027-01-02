@@ -97,6 +97,9 @@ struct SmartRollView: View {
 struct SettingsView: View {
     @EnvironmentObject var app: AppCoordinator
     @Environment(\.dismiss) private var dismiss
+    @State private var apiTestStatus: String?
+    @State private var apiTestOK: Bool = false
+    @State private var isTestingAPI: Bool = false
 
     var body: some View {
         NavigationStack {
@@ -148,6 +151,39 @@ struct SettingsView: View {
                         .textInputAutocapitalization(.never)
                         .autocorrectionDisabled()
                     Toggle("Sửa pixel trực tiếp bằng GenAI", isOn: $app.enableDirectImageGen)
+                    HStack {
+                        Button(isTestingAPI ? "Đang thử..." : "Kiểm tra Gemini") {
+                            isTestingAPI = true
+                            Task {
+                                let (ok, msg) = await AIStudioEngine.shared.testGeminiConnection(apiKey: app.geminiApiKey)
+                                await MainActor.run {
+                                    apiTestOK = ok
+                                    apiTestStatus = msg
+                                    isTestingAPI = false
+                                }
+                            }
+                        }
+                        .disabled(isTestingAPI)
+                        Spacer()
+                        Button(isTestingAPI ? "Đang thử..." : "Kiểm tra ChatGPT") {
+                            isTestingAPI = true
+                            Task {
+                                let (ok, msg) = await AIStudioEngine.shared.testOpenAIConnection(apiKey: app.openaiApiKey)
+                                await MainActor.run {
+                                    apiTestOK = ok
+                                    apiTestStatus = msg
+                                    isTestingAPI = false
+                                }
+                            }
+                        }
+                        .disabled(isTestingAPI)
+                    }
+                    .buttonStyle(.bordered)
+                    if let status = apiTestStatus {
+                        Text((apiTestOK ? "✓ " : "⚠ ") + status)
+                            .font(.caption)
+                            .foregroundColor(apiTestOK ? .green : .red)
+                    }
                 }
 
                 Section("Thao tác 1 tay & Cảm giác mượt mà") {
@@ -161,7 +197,7 @@ struct SettingsView: View {
                     Text(AdaptiveDeviceEngine.shared.tierDescription)
                         .font(.footnote)
                         .foregroundColor(.secondary)
-                    Text("Phiên bản: CameraAi.LTD v1.4.0 (4-Flagship AI)")
+                    Text("Phiên bản: CameraAi.LTD v1.5.0 (4 Mùa Thật • Voice AI • Gemini/ChatGPT)")
                         .font(.caption)
                         .foregroundColor(.secondary)
                 }

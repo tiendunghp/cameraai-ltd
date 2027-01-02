@@ -734,10 +734,160 @@ export interface VoiceEditResult {
   warning?: string;
 }
 
+export function sanitizeApiKey(raw: string): string {
+  return raw.replace(/[\s"'`]/g, '').trim();
+}
+
+async function downscaleDataUrlForAI(dataUrl?: string, maxDim = 640): Promise<string | undefined> {
+  if (!dataUrl || !dataUrl.startsWith('data:image/')) return undefined;
+  return new Promise((resolve) => {
+    const img = new Image();
+    img.onload = () => {
+      const w = img.naturalWidth || img.width;
+      const h = img.naturalHeight || img.height;
+      if (!w || !h) {
+        resolve(dataUrl);
+        return;
+      }
+      const scale = Math.min(1, maxDim / Math.max(w, h));
+      const tw = Math.max(1, Math.round(w * scale));
+      const th = Math.max(1, Math.round(h * scale));
+      const cv = document.createElement('canvas');
+      cv.width = tw;
+      cv.height = th;
+      const c = cv.getContext('2d');
+      if (!c) {
+        resolve(dataUrl);
+        return;
+      }
+      c.drawImage(img, 0, 0, tw, th);
+      resolve(cv.toDataURL('image/jpeg', 0.72));
+    };
+    img.onerror = () => resolve(dataUrl);
+    img.src = dataUrl;
+  });
+}
+
+function safeParseAIJson(rawText: string): { summary?: string; patch?: Record<string, unknown> } | null {
+  if (!rawText) return null;
+  let cleaned = rawText.trim();
+  cleaned = cleaned.replace(/^```(?:json)?\s*/i, '').replace(/\s*```$/i, '').trim();
+  const firstBrace = cleaned.indexOf('{');
+  const lastBrace = cleaned.lastIndexOf('}');
+  if (firstBrace >= 0 && lastBrace > firstBrace) {
+    cleaned = cleaned.slice(firstBrace, lastBrace + 1);
+  }
+  try {
+    const obj = JSON.parse(cleaned) as Record<string, unknown>;
+    if (obj && typeof obj === 'object') {
+      const patchObj =
+        obj.patch && typeof obj.patch === 'object'
+          ? (obj.patch as Record<string, unknown>)
+          : obj;
+      return {
+        summary: typeof obj.summary === 'string' ? obj.summary : undefined,
+        patch: patchObj
+      };
+    }
+  } catch {
+    return null;
+  }
+  return null;
+}
+
+function translateApiError(provider: 'Gemini' | 'ChatGPT', status: number, rawBody: string): string {
+  const low = rawBody.toLowerCase();
+  if (status === 401 || low.includes('invalid_api_key') || low.includes('api_key_invalid') || low.includes('api key not valid')) {
+    return provider === 'Gemini'
+      ? 'Khóa API Gemini không hợp lệ — hãy kiểm tra lại khóa tạo từ aistudio.google.com/apikey'
+      : 'Khóa API ChatGPT (sk-...) không đúng hoặc đã bị thu hồi';
+  }
+  if (status === 429 || low.includes('insufficient_quota') || low.includes('quota') || low.includes('resource_exhausted')) {
+    return provider === 'ChatGPT'
+      ? 'Tài khoản OpenAI API chưa nạp Credit (lỗi 429 — gói ChatGPT Plus web không dùng chung cho API)'
+      : 'Khóa Gemini tạm hết hạn mức miễn phí (429) — chờ 30–60 giây hoặc đổi khóa khác';
+  }
+  if (status === 403 || low.includes('permission') || low.includes('billing')) {
+    return `${provider} từ chối quyền truy cập (403) — kiểm tra quyền API Key / khu vực`;
+  }
+  if (status === 404) {
+    return `${provider} không tìm thấy model (404)`;
+  }
+  return `${provider} báo lỗi HTTP ${status}`;
+}
+
+export async function testGeminiConnection(rawKey: string): Promise<{ ok: boolean; message: string }> {
+  const apiKey = sanitizeApiKey(rawKey);
+  if (apiKey.length < 12) {
+    return { ok: false, message: 'Khóa Gemini quá ngắn (khóa hợp lệ thường bắt đầu bằng AIza...)' };
+  }
+  const models = ['gemini-2.5-flash', 'gemini-2.5-flash-lite', 'gemini-2.0-flash'];
+  let lastErr = 'Không kết nối được máy chủ Google Gemini';
+
+  for (const model of models) {
+    try {
+      const res = await fetch(
+        `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${encodeURIComponent(apiKey)}`,
+        {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            contents: [{ parts: [{ text: 'Trả lời 2 từ: OK' }] }]
+          })
+        }
+      );
+      if (res.ok) {
+        return { ok: true, message: `Kết nối Google Gemini thành công (${model})` };
+      }
+      const errText = await res.text().catch(() => '');
+      lastErr = translateApiError('Gemini', res.status, errText);
+      if (res.status === 401 || res.status === 400 || res.status === 403) break;
+    } catch {
+      lastErr = 'Lỗi mạng khi gọi Google Gemini (kiểm tra kết nối Internet)';
+    }
+  }
+  return { ok: false, message: lastErr };
+}
+
+export async function testOpenAIConnection(rawKey: string): Promise<{ ok: boolean; message: string }> {
+  const apiKey = sanitizeApiKey(rawKey);
+  if (apiKey.length < 15) {
+    return { ok: false, message: 'Khóa OpenAI / ChatGPT quá ngắn (khóa hợp lệ bắt đầu bằng sk-...)' };
+  }
+  const models = ['gpt-4o-mini', 'gpt-4.1-mini', 'gpt-4o'];
+  let lastErr = 'Không kết nối được máy chủ OpenAI';
+
+  for (const model of models) {
+    try {
+      const res = await fetch('https://api.openai.com/v1/chat/completions', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${apiKey}`
+        },
+        body: JSON.stringify({
+          model,
+          max_tokens: 10,
+          messages: [{ role: 'user', content: 'Say OK' }]
+        })
+      });
+      if (res.ok) {
+        return { ok: true, message: `Kết nối ChatGPT thành công (${model})` };
+      }
+      const errText = await res.text().catch(() => '');
+      lastErr = translateApiError('ChatGPT', res.status, errText);
+      if (res.status === 401 || res.status === 429) break;
+    } catch {
+      lastErr = 'Lỗi mạng hoặc CORS khi gọi OpenAI API';
+    }
+  }
+  return { ok: false, message: lastErr };
+}
+
 /**
  * Bộ xử lý chỉnh ảnh bằng AI hợp nhất:
- * 1) Google Gemini (Multimodal Vision retouch + tùy chọn sửa pixel trực tiếp bằng Gemini Image Gen)
- * 2) ChatGPT / OpenAI (GPT-4o Vision retouch + tùy chọn sửa pixel trực tiếp bằng gpt-image-1)
+ * 1) Google Gemini (tự động xoay vòng gemini-2.5-flash / 2.5-flash-lite / 2.0-flash + nén ảnh 640px)
+ * 2) ChatGPT / OpenAI (tự động xoay vòng gpt-4o-mini / gpt-4.1-mini / gpt-4o + nén ảnh 640px)
  * 3) AI Cục bộ (100% offline, hiểu tiếng Việt/Anh và toàn bộ kho Prompt sẵn)
  */
 export async function parseVoiceToEditCommand(
@@ -747,91 +897,99 @@ export async function parseVoiceToEditCommand(
 ): Promise<VoiceEditResult> {
   const clean = prompt.trim();
   const low = clean.toLowerCase();
+  const localVisual = runLocalVietnameseParser(clean, low, current);
+  const compactImageUrl = cloudConfig?.imageDataUrl
+    ? await downscaleDataUrlForAI(cloudConfig.imageDataUrl, 640)
+    : undefined;
 
   // ── 1. GOOGLE GEMINI INTEGRATION ──
   if (cloudConfig?.provider === 'gemini') {
-    const key = cloudConfig.geminiApiKey.trim();
+    const key = sanitizeApiKey(cloudConfig.geminiApiKey);
     if (key.length > 10) {
-      // Thử chế độ sửa trực tiếp pixel bằng Gemini Image Generation nếu người dùng bật
-      if (cloudConfig.enableDirectImageGen && cloudConfig.imageDataUrl) {
+      if (cloudConfig.enableDirectImageGen && compactImageUrl) {
         try {
-          const genImg = await callGeminiDirectImageEdit(clean, cloudConfig.imageDataUrl, key);
+          const genImg = await callGeminiDirectImageEdit(clean, compactImageUrl, key);
           if (genImg) {
             return {
-              summary: `Gemini đã chỉnh sửa ảnh trực tiếp theo yêu cầu`,
+              summary: 'Gemini đã chỉnh sửa ảnh trực tiếp theo yêu cầu',
               engineUsed: 'Gemini Sửa Ảnh Trực Tiếp',
               patch: {},
               generatedImageUrl: genImg
             };
           }
         } catch {
-          // Chuyển sang Gemini Vision Retouch thông minh
+          // Chuyển sang Gemini Vision Retouch
         }
       }
 
-      // Chế độ Gemini 2.0 Flash Multimodal Vision (nhìn ảnh thật + trả bộ thông số Retouch chuẩn xác)
       try {
-        const visionRes = await callGeminiVisionRetouch(clean, key, cloudConfig.imageDataUrl);
-        if (visionRes) return visionRes;
+        const visionRes = await callGeminiVisionRetouch(clean, key, compactImageUrl);
+        if (visionRes) {
+          return {
+            ...visionRes,
+            triggerAction: localVisual.triggerAction,
+            addObjectPrompt: localVisual.addObjectPrompt
+          };
+        }
       } catch (err) {
-        const localFallback = runLocalVietnameseParser(clean, low, current);
         return {
-          ...localFallback,
-          warning: `Không gọi được Gemini API (${err instanceof Error ? err.message : 'kiểm tra khóa API'}), đã tự động xử lý bằng AI cục bộ.`
+          ...localVisual,
+          warning: `${err instanceof Error ? err.message : 'Lỗi kết nối Gemini'} — đã tự động chạy bằng AI Cục bộ.`
         };
       }
     } else {
-      const localFallback = runLocalVietnameseParser(clean, low, current);
       return {
-        ...localFallback,
-        warning: 'Chưa nhập Gemini API Key trong Cài đặt — đã chạy tạm bằng AI cục bộ.'
+        ...localVisual,
+        warning: 'Chưa nhập Khóa API Google Gemini — bấm "Khóa API" để dán khóa (miễn phí tại aistudio.google.com).'
       };
     }
   }
 
   // ── 2. CHATGPT (OPENAI) INTEGRATION ──
   if (cloudConfig?.provider === 'openai') {
-    const key = cloudConfig.openaiApiKey.trim();
+    const key = sanitizeApiKey(cloudConfig.openaiApiKey);
     if (key.length > 10) {
-      // Thử chế độ sửa trực tiếp pixel bằng OpenAI gpt-image-1 nếu người dùng bật
-      if (cloudConfig.enableDirectImageGen && cloudConfig.imageDataUrl) {
+      if (cloudConfig.enableDirectImageGen && compactImageUrl) {
         try {
-          const genImg = await callOpenAIDirectImageEdit(clean, cloudConfig.imageDataUrl, key);
+          const genImg = await callOpenAIDirectImageEdit(clean, compactImageUrl, key);
           if (genImg) {
             return {
-              summary: `ChatGPT đã chỉnh sửa ảnh trực tiếp theo yêu cầu`,
+              summary: 'ChatGPT đã chỉnh sửa ảnh trực tiếp theo yêu cầu',
               engineUsed: 'ChatGPT Sửa Ảnh Trực Tiếp',
               patch: {},
               generatedImageUrl: genImg
             };
           }
         } catch {
-          // Chuyển sang ChatGPT GPT-4o Vision Retouch
+          // Chuyển sang ChatGPT Vision Retouch
         }
       }
 
-      // Chế độ ChatGPT GPT-4o Vision (phân tích ảnh thật + trả thông số Retouch chuyên nghiệp)
       try {
-        const gptRes = await callOpenAIVisionRetouch(clean, key, cloudConfig.imageDataUrl);
-        if (gptRes) return gptRes;
+        const gptRes = await callOpenAIVisionRetouch(clean, key, compactImageUrl);
+        if (gptRes) {
+          return {
+            ...gptRes,
+            triggerAction: localVisual.triggerAction,
+            addObjectPrompt: localVisual.addObjectPrompt
+          };
+        }
       } catch (err) {
-        const localFallback = runLocalVietnameseParser(clean, low, current);
         return {
-          ...localFallback,
-          warning: `Không gọi được ChatGPT API (${err instanceof Error ? err.message : 'kiểm tra khóa API'}), đã tự động xử lý bằng AI cục bộ.`
+          ...localVisual,
+          warning: `${err instanceof Error ? err.message : 'Lỗi kết nối ChatGPT'} — đã tự động chạy bằng AI Cục bộ.`
         };
       }
     } else {
-      const localFallback = runLocalVietnameseParser(clean, low, current);
       return {
-        ...localFallback,
-        warning: 'Chưa nhập OpenAI / ChatGPT API Key trong Cài đặt — đã chạy tạm bằng AI cục bộ.'
+        ...localVisual,
+        warning: 'Chưa nhập Khóa API ChatGPT (OpenAI sk-...) — bấm "Khóa API" để dán khóa.'
       };
     }
   }
 
   // ── 3. AI CỤC BỘ (OFFLINE ON-DEVICE) ──
-  return runLocalVietnameseParser(clean, low, current);
+  return localVisual;
 }
 
 function runLocalVietnameseParser(
@@ -1077,7 +1235,7 @@ function extractBase64Parts(dataUrl?: string): { mimeType: string; data: string 
 }
 
 /**
- * Gọi Google Gemini 2.0 Flash Vision để nhìn ảnh thực tế và tính thông số Retouch chuẩn xác.
+ * Gọi Google Gemini Vision (tự xoay vòng gemini-2.5-flash -> 2.5-flash-lite -> 2.0-flash)
  */
 async function callGeminiVisionRetouch(
   prompt: string,
@@ -1097,31 +1255,48 @@ async function callGeminiVisionRetouch(
     });
   }
 
-  const res = await fetch(
-    `https://generativelanguage.googleapis.com/v1beta/models/gemini-2.0-flash:generateContent?key=${encodeURIComponent(apiKey)}`,
-    {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        contents: [{ parts }],
-        generationConfig: { responseMimeType: 'application/json' }
-      })
+  const models = ['gemini-2.5-flash', 'gemini-2.5-flash-lite', 'gemini-2.0-flash'];
+  let lastErrorMsg = 'Không kết nối được Google Gemini';
+
+  for (const model of models) {
+    const res = await fetch(
+      `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${encodeURIComponent(apiKey)}`,
+      {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          contents: [{ parts }],
+          generationConfig: { responseMimeType: 'application/json' }
+        })
+      }
+    );
+
+    if (!res.ok) {
+      const errText = await res.text().catch(() => '');
+      lastErrorMsg = translateApiError('Gemini', res.status, errText);
+      if (res.status === 401 || res.status === 400 || res.status === 403) {
+        throw new Error(lastErrorMsg);
+      }
+      continue;
     }
-  );
-  if (!res.ok) throw new Error(`HTTP ${res.status}`);
-  const json = await res.json();
-  const text = json?.candidates?.[0]?.content?.parts?.[0]?.text;
-  if (!text) return null;
-  const parsed = JSON.parse(text);
-  return {
-    summary: parsed.summary || 'Gemini AI đã tối ưu ảnh',
-    engineUsed: 'Gemini AI',
-    patch: sanitizePatch(parsed.patch || {})
-  };
+
+    const json = await res.json();
+    const text = json?.candidates?.[0]?.content?.parts?.[0]?.text || '';
+    const parsed = safeParseAIJson(text);
+    if (parsed) {
+      return {
+        summary: parsed.summary || `Gemini (${model}) đã tối ưu ảnh`,
+        engineUsed: 'Gemini AI',
+        patch: sanitizePatch(parsed.patch || {})
+      };
+    }
+  }
+
+  throw new Error(lastErrorMsg);
 }
 
 /**
- * Gọi Gemini Image Generation (Image-to-Image) để sửa pixel ảnh trực tiếp theo prompt tiếng Việt.
+ * Gọi Gemini Image Generation (Image-to-Image) với tự động fallback các model mới nhất.
  */
 async function callGeminiDirectImageEdit(
   prompt: string,
@@ -1131,48 +1306,60 @@ async function callGeminiDirectImageEdit(
   const imgParts = extractBase64Parts(imageDataUrl);
   if (!imgParts) return null;
 
-  const res = await fetch(
-    `https://generativelanguage.googleapis.com/v1beta/models/gemini-2.0-flash-exp-image-generation:generateContent?key=${encodeURIComponent(apiKey)}`,
-    {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        contents: [
-          {
-            parts: [
+  const imgModels = [
+    'gemini-2.5-flash-image-preview',
+    'gemini-2.5-flash-image',
+    'gemini-2.0-flash-preview-image-generation'
+  ];
+
+  for (const model of imgModels) {
+    try {
+      const res = await fetch(
+        `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${encodeURIComponent(apiKey)}`,
+        {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            contents: [
               {
-                text: `Hãy chỉnh sửa bức ảnh này một cách tự nhiên, giữ nguyên khuôn mặt và bố cục gốc theo đúng yêu cầu: ${prompt}`
-              },
-              {
-                inline_data: {
-                  mime_type: imgParts.mimeType,
-                  data: imgParts.data
-                }
+                parts: [
+                  {
+                    text: `Hãy chỉnh sửa bức ảnh này một cách tự nhiên, giữ nguyên khuôn mặt và bố cục gốc theo đúng yêu cầu: ${prompt}`
+                  },
+                  {
+                    inline_data: {
+                      mime_type: imgParts.mimeType,
+                      data: imgParts.data
+                    }
+                  }
+                ]
               }
-            ]
-          }
-        ],
-        generationConfig: {
-          responseModalities: ['TEXT', 'IMAGE']
+            ],
+            generationConfig: {
+              responseModalities: ['TEXT', 'IMAGE']
+            }
+          })
         }
-      })
-    }
-  );
-  if (!res.ok) return null;
-  const json = await res.json();
-  const parts = json?.candidates?.[0]?.content?.parts || [];
-  for (const part of parts) {
-    const inline = part?.inlineData || part?.inline_data;
-    if (inline?.data) {
-      const mime = inline.mimeType || inline.mime_type || 'image/png';
-      return `data:${mime};base64,${inline.data}`;
+      );
+      if (!res.ok) continue;
+      const json = await res.json();
+      const parts = json?.candidates?.[0]?.content?.parts || [];
+      for (const part of parts) {
+        const inline = part?.inlineData || part?.inline_data;
+        if (inline?.data) {
+          const mime = inline.mimeType || inline.mime_type || 'image/png';
+          return `data:${mime};base64,${inline.data}`;
+        }
+      }
+    } catch {
+      continue;
     }
   }
   return null;
 }
 
 /**
- * Gọi ChatGPT (OpenAI GPT-4o-mini Vision) để nhìn ảnh thực tế và trả thông số Retouch chuẩn xác.
+ * Gọi ChatGPT Vision (tự xoay vòng gpt-4o-mini -> gpt-4.1-mini -> gpt-4o)
  */
 async function callOpenAIVisionRetouch(
   prompt: string,
@@ -1189,31 +1376,48 @@ async function callOpenAIVisionRetouch(
     });
   }
 
-  const res = await fetch('https://api.openai.com/v1/chat/completions', {
-    method: 'POST',
-    headers: {
-      'Content-Type': 'application/json',
-      Authorization: `Bearer ${apiKey}`
-    },
-    body: JSON.stringify({
-      model: 'gpt-4o-mini',
-      response_format: { type: 'json_object' },
-      messages: [
-        { role: 'system', content: VISION_SYSTEM_PROMPT },
-        { role: 'user', content: userContent }
-      ]
-    })
-  });
-  if (!res.ok) throw new Error(`HTTP ${res.status}`);
-  const json = await res.json();
-  const text = json?.choices?.[0]?.message?.content;
-  if (!text) return null;
-  const parsed = JSON.parse(text);
-  return {
-    summary: parsed.summary || 'ChatGPT đã tối ưu ảnh',
-    engineUsed: 'ChatGPT (GPT-4o)',
-    patch: sanitizePatch(parsed.patch || {})
-  };
+  const models = ['gpt-4o-mini', 'gpt-4.1-mini', 'gpt-4o'];
+  let lastErrorMsg = 'Không kết nối được ChatGPT (OpenAI)';
+
+  for (const model of models) {
+    const res = await fetch('https://api.openai.com/v1/chat/completions', {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${apiKey}`
+      },
+      body: JSON.stringify({
+        model,
+        response_format: { type: 'json_object' },
+        messages: [
+          { role: 'system', content: VISION_SYSTEM_PROMPT },
+          { role: 'user', content: userContent }
+        ]
+      })
+    });
+
+    if (!res.ok) {
+      const errText = await res.text().catch(() => '');
+      lastErrorMsg = translateApiError('ChatGPT', res.status, errText);
+      if (res.status === 401 || res.status === 429) {
+        throw new Error(lastErrorMsg);
+      }
+      continue;
+    }
+
+    const json = await res.json();
+    const text = json?.choices?.[0]?.message?.content || '';
+    const parsed = safeParseAIJson(text);
+    if (parsed) {
+      return {
+        summary: parsed.summary || `ChatGPT (${model}) đã tối ưu ảnh`,
+        engineUsed: 'ChatGPT (GPT-4o)',
+        patch: sanitizePatch(parsed.patch || {})
+      };
+    }
+  }
+
+  throw new Error(lastErrorMsg);
 }
 
 /**
@@ -1250,8 +1454,9 @@ function sanitizePatch(raw: Record<string, unknown>): Partial<EditAdjustments> {
   const out: Partial<EditAdjustments> = {};
   const numClamp = (key: keyof EditAdjustments, min: number, max: number) => {
     const val = raw[key];
-    if (typeof val === 'number' && !Number.isNaN(val)) {
-      (out as Record<string, number>)[key] = clamp(val, min, max);
+    const num = typeof val === 'number' ? val : typeof val === 'string' && val.trim() !== '' ? Number(val) : NaN;
+    if (!Number.isNaN(num)) {
+      (out as Record<string, number>)[key] = clamp(num, min, max);
     }
   };
   numClamp('exposure', -100, 100);
