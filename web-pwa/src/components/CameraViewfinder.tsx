@@ -20,7 +20,8 @@ import {
   Mic,
   Grid3X3,
   Crosshair,
-  X
+  X,
+  Pencil
 } from 'lucide-react';
 import {
   AppSettings,
@@ -36,7 +37,13 @@ import {
 import { CAMERA_BRANDS, FILM_PROFILES, getProfileById } from '../data/filmProfiles';
 import { WebGLColorRenderer, computeHistogram } from '../engine/colorGrading';
 import { drawLiveDemoScene } from '../engine/demoScene';
-import { applyPhotoWatermark, formatCoordCompact, formatDateTimeVN } from '../engine/watermark';
+import {
+  applyPhotoWatermark,
+  formatCoordCompact,
+  formatDateTimeVN,
+  resolveEffectiveGeoStamp,
+  toDateTimeLocalString
+} from '../engine/watermark';
 import { analyzeComposition, CompositionAnalysis } from '../engine/compositionAI';
 import { AITrackerEngine, TrackingState } from '../engine/aiTracker';
 import { detectDeviceCapabilities } from '../engine/deviceProfile';
@@ -53,15 +60,16 @@ interface CameraViewfinderProps {
   onOpenEditor: (item: CapturedItem) => void;
   onOpenGallery: () => void;
   onOpenSettings: () => void;
+  onUpdateWatermark: (next: AppSettings['watermark']) => void;
   onToggleHistogram: () => void;
 }
 
 const MODES: { id: CameraMode; label: string }[] = [
-  { id: 'VIDEO', label: 'QUAY PHIM' },
-  { id: 'PHOTO', label: 'CHỤP ẢNH' },
-  { id: 'PRO RAW', label: 'ẢNH RAW' },
-  { id: 'LONG EXP', label: 'PHƠI SÁNG' },
-  { id: 'AI STUDIO', label: 'STUDIO AI' }
+  { id: 'VIDEO', label: 'Quay phim' },
+  { id: 'PHOTO', label: 'Chụp ảnh' },
+  { id: 'PRO RAW', label: 'Ảnh RAW' },
+  { id: 'LONG EXP', label: 'Phơi sáng' },
+  { id: 'AI STUDIO', label: 'Studio AI' }
 ];
 const SHUTTER_SPEEDS = ['1/4000', '1/2000', '1/1000', '1/500', '1/250', '1/125', '1/60', '1/30', '1/15', '1/4', '1s', '2s'];
 const ISO_VALUES = [50, 100, 200, 400, 800, 1600, 3200];
@@ -74,6 +82,7 @@ export const CameraViewfinder: React.FC<CameraViewfinderProps> = ({
   onOpenEditor,
   onOpenGallery,
   onOpenSettings,
+  onUpdateWatermark,
   onToggleHistogram
 }) => {
   const camera = useCamera();
@@ -89,6 +98,7 @@ export const CameraViewfinder: React.FC<CameraViewfinderProps> = ({
   );
   const [aspectRatio, setAspectRatio] = useState<AspectRatio>('3:4');
   const [showFormatSheet, setShowFormatSheet] = useState(false);
+  const [showStampSheet, setShowStampSheet] = useState(false);
 
   // Live brand & film color simulation state
   const [selectedBrand, setSelectedBrand] = useState<CameraBrand>('Fujifilm');
@@ -426,8 +436,10 @@ export const CameraViewfinder: React.FC<CameraViewfinderProps> = ({
       const focalMm = `${Math.round(24 * zoom)}mm`;
       const lensLabel = zoom === lensObj.zoom ? lensObj.mm : focalMm;
 
+      const effectiveGeo = resolveEffectiveGeoStamp({ ...geo, timestamp: new Date() }, settings.watermark);
+
       const stamped = applyPhotoWatermark(rawCanvas, {
-        geo: { ...geo, timestamp: new Date() },
+        geo: effectiveGeo,
         profile: activeProfile,
         lensLabel,
         iso: manual.iso,
@@ -435,7 +447,7 @@ export const CameraViewfinder: React.FC<CameraViewfinderProps> = ({
         settings: settings.watermark
       });
 
-      const dt = formatDateTimeVN(new Date());
+      const dt = formatDateTimeVN(effectiveGeo.timestamp);
       const sceneTag =
         composition.scene === 'night'
           ? 'Chụp đêm'
@@ -461,9 +473,9 @@ export const CameraViewfinder: React.FC<CameraViewfinderProps> = ({
         shutterSpeed: mode === 'LONG EXP' ? '2.0s' : manual.shutterSpeed,
         ev: manual.ev,
         gps: {
-          lat: geo.latitude,
-          lng: geo.longitude,
-          locationLabel: geo.locationLabel
+          lat: effectiveGeo.latitude,
+          lng: effectiveGeo.longitude,
+          locationLabel: effectiveGeo.locationLabel
         },
         aiTags: Array.from(new Set([activeProfile.brand, sceneTag, format.split(' ')[0], ...extraTags])),
         isBestShot: composition.isLevel
@@ -670,8 +682,12 @@ export const CameraViewfinder: React.FC<CameraViewfinderProps> = ({
     }
   };
 
-  const dt = formatDateTimeVN(geo.timestamp);
-  const coordStr = formatCoordCompact(geo.latitude, geo.longitude);
+  const effectiveGeo = useMemo(
+    () => resolveEffectiveGeoStamp(geo, settings.watermark),
+    [geo, settings.watermark]
+  );
+  const dt = formatDateTimeVN(effectiveGeo.timestamp);
+  const coordStr = formatCoordCompact(effectiveGeo.latitude, effectiveGeo.longitude);
   const shutterIdx = Math.max(0, SHUTTER_SPEEDS.indexOf(manual.shutterSpeed));
   const isoIdx = Math.max(0, ISO_VALUES.indexOf(manual.iso));
 
@@ -712,48 +728,49 @@ export const CameraViewfinder: React.FC<CameraViewfinderProps> = ({
       />
 
       {/* ══════════════════════════════════════════════════
-          TIER 1: TOP STATUS BAR (Glanceable, minimal tap)
+          TIER 1: TOP STATUS BAR (Gọn gàng 3 cột cân đối)
          ══════════════════════════════════════════════════ */}
       <div
         className={`hud-fade ${isDraggingControl ? 'is-faded' : ''}`}
         style={{
-          height: 50,
+          height: 48,
           padding: '6px 12px',
-          display: 'flex',
+          display: 'grid',
+          gridTemplateColumns: '1fr auto 1fr',
           alignItems: 'center',
-          justifyContent: 'space-between',
           gap: 6,
           zIndex: 20,
           flexShrink: 0
         }}
       >
         {/* Top-Left: Format Pill -> opens Thumb-Zone bottom sheet */}
-        <button
-          onClick={() => {
-            Haptics.dialTick(settings.hapticsEnabled);
-            setShowFormatSheet(true);
-          }}
-          className="glass-pill"
-          style={{
-            display: 'flex',
-            alignItems: 'center',
-            gap: 5,
-            padding: '5px 9px',
-            borderRadius: 10,
-            color: '#f8fafc',
-            fontSize: 10.5,
-            fontWeight: 700,
-            cursor: 'pointer',
-            letterSpacing: '0.02em'
-          }}
-        >
-          <span style={{ color: '#f5b82e' }}>{format.split(' ')[0]}</span>
-          <span style={{ opacity: 0.72 }}>{format.split(' ').slice(1).join(' ')}</span>
-          <span style={{ opacity: 0.45 }}>•</span>
-          <span>{aspectRatio}</span>
-        </button>
+        <div style={{ display: 'flex', justifyContent: 'flex-start' }}>
+          <button
+            onClick={() => {
+              Haptics.dialTick(settings.hapticsEnabled);
+              setShowFormatSheet(true);
+            }}
+            className="glass-pill"
+            style={{
+              display: 'inline-flex',
+              alignItems: 'center',
+              gap: 4,
+              padding: '5px 9px',
+              borderRadius: 10,
+              color: '#f8fafc',
+              fontSize: 11,
+              fontWeight: 700,
+              whiteSpace: 'nowrap',
+              cursor: 'pointer'
+            }}
+          >
+            <span style={{ color: '#f5b82e' }}>{format.split(' ')[0]}</span>
+            <span style={{ opacity: 0.45 }}>•</span>
+            <span>{aspectRatio}</span>
+          </button>
+        </div>
 
-        {/* Top-Center: Electronic Level & AI Scene Badge OR Recording Timer */}
+        {/* Top-Center: Electronic Level & Brand Title OR Recording Timer */}
         {isRecording ? (
           <div
             style={{
@@ -764,7 +781,7 @@ export const CameraViewfinder: React.FC<CameraViewfinderProps> = ({
               borderRadius: 99,
               background: 'rgba(239, 68, 68, 0.24)',
               border: '1px solid rgba(239, 68, 68, 0.55)',
-              fontSize: 11,
+              fontSize: 11.5,
               fontWeight: 700
             }}
           >
@@ -777,7 +794,7 @@ export const CameraViewfinder: React.FC<CameraViewfinderProps> = ({
           </div>
         ) : (
           <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 2 }}>
-            <div style={{ display: 'flex', alignItems: 'center', gap: 4, fontSize: 10, color: 'rgba(255,255,255,0.78)' }}>
+            <div style={{ display: 'flex', alignItems: 'center', gap: 4, fontSize: 11, color: 'rgba(255,255,255,0.88)', whiteSpace: 'nowrap' }}>
               {composition.scene === 'night' ? (
                 <Moon size={11} color="#f5b82e" />
               ) : composition.scene === 'macro' ? (
@@ -789,7 +806,7 @@ export const CameraViewfinder: React.FC<CameraViewfinderProps> = ({
               ) : (
                 <Sparkles size={11} color="#f5b82e" />
               )}
-              <span style={{ fontWeight: 600 }}>CameraAi.LTD</span>
+              <span style={{ fontWeight: 700 }}>CameraAi.LTD</span>
             </div>
             {/* Ultra-thin Electronic Level */}
             <div style={{ position: 'relative', width: 46, height: 6, display: 'grid', placeItems: 'center' }}>
@@ -809,44 +826,8 @@ export const CameraViewfinder: React.FC<CameraViewfinderProps> = ({
           </div>
         )}
 
-        {/* Top-Right: Tracking AI + Flash + Histogram Toggle + Settings */}
-        <div style={{ display: 'flex', alignItems: 'center', gap: 5 }}>
-          <button
-            onClick={() => {
-              const next = !trackingEnabled;
-              setTrackingEnabled(next);
-              Haptics.lensSwitch(settings.hapticsEnabled);
-              if (next && displayCanvasRef.current && trackerRef.current) {
-                trackerRef.current.reset();
-                const locked = trackerRef.current.autoLockSubject(displayCanvasRef.current);
-                setTrackingState(locked);
-                showToast('Tracking AI: BẬT (chạm chủ thể để khóa nét)');
-              } else {
-                trackerRef.current?.reset();
-                setTrackingState((s) => ({ ...s, enabled: false, status: 'idle' }));
-                showToast('Tracking AI: TẮT');
-              }
-            }}
-            className="glass-pill"
-            title="Tracking AI — Bám nét chủ thể tự động"
-            style={{
-              height: 30,
-              padding: '0 8px',
-              borderRadius: 99,
-              border: trackingEnabled ? '1px solid #34d399' : '1px solid rgba(255,255,255,0.12)',
-              background: trackingEnabled ? 'rgba(16, 185, 129, 0.22)' : 'rgba(16, 16, 20, 0.72)',
-              color: trackingEnabled ? '#6ee7b7' : 'rgba(255,255,255,0.82)',
-              display: 'flex',
-              alignItems: 'center',
-              gap: 4,
-              fontSize: 10,
-              fontWeight: 700,
-              cursor: 'pointer'
-            }}
-          >
-            <Crosshair size={13} />
-            <span>AI Track</span>
-          </button>
+        {/* Top-Right: Flash + Histogram Toggle + Settings */}
+        <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'flex-end', gap: 6 }}>
           <button
             onClick={() => {
               Haptics.dialTick(settings.hapticsEnabled);
@@ -972,36 +953,76 @@ export const CameraViewfinder: React.FC<CameraViewfinderProps> = ({
             pointerEvents: 'none'
           }}
         >
-          {/* Active Simulation Live Pill */}
-          <div
-            className="glass-pill"
-            style={{
-              padding: '4px 9px',
-              borderRadius: 99,
-              display: 'flex',
-              alignItems: 'center',
-              gap: 6,
-              fontSize: 10.5,
-              fontWeight: 700,
-              pointerEvents: 'auto',
-              cursor: 'pointer'
-            }}
-            onClick={(e) => {
-              e.stopPropagation();
-              setShowBrandDrawer((v) => !v);
-            }}
-          >
-            <span
+          {/* Cột trái trên khung ngắm: Tên màu giả lập + Nút Theo dõi AI gọn gàng */}
+          <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'flex-start', gap: 6, pointerEvents: 'auto' }}>
+            <div
+              className="glass-pill"
               style={{
-                width: 7,
-                height: 7,
-                borderRadius: '50%',
-                background: activeProfile.badgeColor,
-                boxShadow: `0 0 8px ${activeProfile.badgeColor}`
+                padding: '4px 10px',
+                borderRadius: 99,
+                display: 'inline-flex',
+                alignItems: 'center',
+                gap: 6,
+                fontSize: 11,
+                fontWeight: 700,
+                cursor: 'pointer',
+                whiteSpace: 'nowrap'
               }}
-            />
-            <span style={{ color: 'rgba(255,255,255,0.68)' }}>{activeProfile.brand}</span>
-            <span style={{ color: '#fff' }}>{activeProfile.name}</span>
+              onClick={(e) => {
+                e.stopPropagation();
+                setShowBrandDrawer((v) => !v);
+              }}
+            >
+              <span
+                style={{
+                  width: 7,
+                  height: 7,
+                  borderRadius: '50%',
+                  background: activeProfile.badgeColor,
+                  boxShadow: `0 0 8px ${activeProfile.badgeColor}`
+                }}
+              />
+              <span style={{ color: 'rgba(255,255,255,0.72)' }}>{activeProfile.brand}</span>
+              <span style={{ color: '#fff' }}>{activeProfile.name}</span>
+            </div>
+
+            <button
+              onClick={(e) => {
+                e.stopPropagation();
+                const next = !trackingEnabled;
+                setTrackingEnabled(next);
+                Haptics.lensSwitch(settings.hapticsEnabled);
+                if (next && displayCanvasRef.current && trackerRef.current) {
+                  trackerRef.current.reset();
+                  const locked = trackerRef.current.autoLockSubject(displayCanvasRef.current);
+                  setTrackingState(locked);
+                  showToast('Tracking AI: Bật (chạm chủ thể để khóa nét)');
+                } else {
+                  trackerRef.current?.reset();
+                  setTrackingState((s) => ({ ...s, enabled: false, status: 'idle' }));
+                  showToast('Tracking AI: Tắt');
+                }
+              }}
+              className="glass-pill"
+              title="Tracking AI — Bám nét chủ thể tự động"
+              style={{
+                padding: '4px 9px',
+                borderRadius: 99,
+                border: trackingEnabled ? '1px solid #34d399' : '1px solid rgba(255,255,255,0.14)',
+                background: trackingEnabled ? 'rgba(16, 185, 129, 0.24)' : 'rgba(16, 16, 20, 0.72)',
+                color: trackingEnabled ? '#6ee7b7' : 'rgba(255,255,255,0.86)',
+                display: 'inline-flex',
+                alignItems: 'center',
+                gap: 5,
+                fontSize: 10.5,
+                fontWeight: 700,
+                whiteSpace: 'nowrap',
+                cursor: 'pointer'
+              }}
+            >
+              <Crosshair size={12} />
+              <span>{trackingEnabled ? 'Đang bám nét AI' : 'Tracking AI'}</span>
+            </button>
           </div>
 
           <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'flex-end', gap: 6, pointerEvents: 'auto' }}>
@@ -1060,12 +1081,12 @@ export const CameraViewfinder: React.FC<CameraViewfinderProps> = ({
               className="glass-pill"
               style={{
                 position: 'absolute',
-                top: 54,
+                top: 72,
                 left: '50%',
                 transform: 'translateX(-50%)',
-                padding: '3px 10px',
+                padding: '4px 11px',
                 borderRadius: 99,
-                fontSize: 10,
+                fontSize: 10.5,
                 fontWeight: 600,
                 color: composition.isLevel ? '#6ee7b7' : '#fde68a',
                 whiteSpace: 'nowrap',
@@ -1264,7 +1285,7 @@ export const CameraViewfinder: React.FC<CameraViewfinderProps> = ({
           </div>
         )}
 
-        {/* ── LIVE GPS COORDINATES + LOCATION + DATE/TIME HUD ON VIEWFINDER ── */}
+        {/* ── LIVE GPS COORDINATES + LOCATION + DATE/TIME HUD (chạm để tùy chỉnh nhanh) ── */}
         {settings.watermark.enabled && (
           <div
             className={`hud-fade ${isDraggingControl ? 'is-faded' : ''}`}
@@ -1275,55 +1296,112 @@ export const CameraViewfinder: React.FC<CameraViewfinderProps> = ({
               right: 10,
               display: 'flex',
               justifyContent: settings.watermark.style === 'film-frame' ? 'flex-end' : 'flex-start',
-              pointerEvents: 'none'
+              pointerEvents: 'none',
+              zIndex: 14
             }}
           >
-            {settings.watermark.style === 'film-frame' ? (
-              <div
-                className="mono-num"
-                style={{
-                  textAlign: 'right',
-                  color: '#ff9838',
-                  textShadow: '0 0 8px rgba(255,115,0,0.75)',
-                  fontSize: 10.5,
-                  fontWeight: 700,
-                  lineHeight: 1.35
-                }}
-              >
-                {settings.watermark.showLocationName && <div>{geo.locationLabel}</div>}
-                {settings.watermark.showDateTime && <div>{dt.dateStr} &nbsp;{dt.timeStr}</div>}
-                {settings.watermark.showCoordinates && <div>{coordStr}</div>}
-              </div>
-            ) : (
-              <div
-                className="glass-pill"
-                style={{
-                  padding: '6px 9px',
-                  borderRadius: 11,
-                  fontSize: 10,
-                  lineHeight: 1.4,
-                  maxWidth: '90%'
-                }}
-              >
-                {settings.watermark.showDateTime && (
-                  <div className="mono-num" style={{ color: '#f5b82e', fontWeight: 700, display: 'flex', alignItems: 'center', gap: 4 }}>
-                    <Clock size={10} />
-                    <span>{dt.full}</span>
-                  </div>
-                )}
-                {(settings.watermark.showLocationName || settings.watermark.showCoordinates) && (
-                  <div style={{ color: '#f8fafc', display: 'flex', alignItems: 'center', gap: 4, flexWrap: 'wrap' }}>
-                    <MapPin size={10} color="#38bdf8" />
-                    {settings.watermark.showLocationName && <span>{geo.locationLabel}</span>}
-                    {settings.watermark.showCoordinates && (
-                      <span className="mono-num" style={{ color: 'rgba(255,255,255,0.72)' }}>
-                        {coordStr}
+            <div
+              onPointerDown={(e) => e.stopPropagation()}
+              onClick={(e) => {
+                e.stopPropagation();
+                Haptics.dialTick(settings.hapticsEnabled);
+                setShowStampSheet(true);
+              }}
+              title="Chạm để chỉnh sửa vị trí, địa điểm, tọa độ & ngày giờ"
+              style={{ pointerEvents: 'auto', cursor: 'pointer', maxWidth: '82%' }}
+            >
+              {settings.watermark.style === 'film-frame' ? (
+                <div
+                  className="mono-num"
+                  style={{
+                    textAlign: 'right',
+                    color: '#ff9838',
+                    textShadow: '0 0 8px rgba(255,115,0,0.75)',
+                    fontSize: 10.5,
+                    fontWeight: 700,
+                    lineHeight: 1.4
+                  }}
+                >
+                  {settings.watermark.showLocationName && <div>{effectiveGeo.locationLabel} ✎</div>}
+                  {settings.watermark.showDateTime && <div>{dt.dateStr} &nbsp;{dt.timeStr}</div>}
+                  {settings.watermark.showCoordinates && <div>{coordStr}</div>}
+                </div>
+              ) : (
+                <div
+                  className="glass-pill"
+                  style={{
+                    padding: '6px 10px',
+                    borderRadius: 12,
+                    fontSize: 10.5,
+                    lineHeight: 1.45
+                  }}
+                >
+                  {settings.watermark.showDeviceName && (
+                    <div
+                      style={{
+                        color: '#ffffff',
+                        fontWeight: 700,
+                        fontSize: 11,
+                        display: 'flex',
+                        alignItems: 'center',
+                        justifyContent: 'space-between',
+                        gap: 8,
+                        marginBottom: 1
+                      }}
+                    >
+                      <span style={{ display: 'inline-flex', alignItems: 'center', gap: 4 }}>
+                        <Camera size={11} color="#f5b82e" />
+                        <span>{settings.watermark.customDeviceName.trim() || 'iPhone 11 Pro Max'}</span>
                       </span>
-                    )}
-                  </div>
-                )}
-              </div>
-            )}
+                      <span
+                        style={{
+                          display: 'inline-flex',
+                          alignItems: 'center',
+                          gap: 3,
+                          fontSize: 9.5,
+                          fontWeight: 600,
+                          color: settings.watermark.useCustomStamp ? '#6ee7b7' : 'rgba(255,255,255,0.62)'
+                        }}
+                      >
+                        <Pencil size={9} />
+                        Tùy chỉnh
+                      </span>
+                    </div>
+                  )}
+                  {settings.watermark.showDateTime && (
+                    <div
+                      className="mono-num"
+                      style={{
+                        color: '#f5b82e',
+                        fontWeight: 600,
+                        fontSize: 10,
+                        display: 'flex',
+                        alignItems: 'center',
+                        gap: 4
+                      }}
+                    >
+                      <Clock size={10} />
+                      <span>{dt.full}</span>
+                    </div>
+                  )}
+                  {(settings.watermark.showLocationName || settings.watermark.showCoordinates) && (
+                    <div style={{ color: '#f8fafc', display: 'flex', flexDirection: 'column', gap: 1 }}>
+                      {settings.watermark.showLocationName && (
+                        <span style={{ display: 'inline-flex', alignItems: 'center', gap: 4, fontWeight: 500 }}>
+                          <MapPin size={10} color="#38bdf8" style={{ flexShrink: 0 }} />
+                          <span>{effectiveGeo.locationLabel}</span>
+                        </span>
+                      )}
+                      {settings.watermark.showCoordinates && (
+                        <span className="mono-num" style={{ color: 'rgba(255,255,255,0.74)', fontSize: 10 }}>
+                          {coordStr}
+                        </span>
+                      )}
+                    </div>
+                  )}
+                </div>
+              )}
+            </div>
           </div>
         )}
 
@@ -1360,8 +1438,8 @@ export const CameraViewfinder: React.FC<CameraViewfinderProps> = ({
               padding: '7px 8px'
             }}
           >
-            {/* Camera Brand Tabs */}
-            <div className="no-scrollbar" style={{ display: 'flex', gap: 5, overflowX: 'auto', marginBottom: 6 }}>
+            {/* Camera Brand Tabs: 6 cột vừa khít màn hình, không bao giờ bị cắt chữ */}
+            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(6, minmax(0, 1fr))', gap: 4, marginBottom: 6 }}>
               {CAMERA_BRANDS.map((b) => {
                 const active = selectedBrand === b.id;
                 return (
@@ -1373,14 +1451,15 @@ export const CameraViewfinder: React.FC<CameraViewfinderProps> = ({
                       if (first) selectProfile(first);
                     }}
                     style={{
-                      padding: '4px 9px',
-                      borderRadius: 99,
+                      padding: '5px 2px',
+                      borderRadius: 9,
                       border: active ? '1px solid #f5b82e' : '1px solid rgba(255,255,255,0.1)',
                       background: active ? 'rgba(245,184,46,0.2)' : 'rgba(255,255,255,0.04)',
-                      color: active ? '#f5b82e' : 'rgba(255,255,255,0.72)',
+                      color: active ? '#f5b82e' : 'rgba(255,255,255,0.78)',
                       fontSize: 10.5,
                       fontWeight: 700,
                       whiteSpace: 'nowrap',
+                      textAlign: 'center',
                       cursor: 'pointer'
                     }}
                   >
@@ -1819,16 +1898,14 @@ export const CameraViewfinder: React.FC<CameraViewfinderProps> = ({
           </button>
         </div>
 
-        {/* 5. BOTTOM MODE STRIP (VIDEO | PHOTO | PRO RAW | LONG EXP | AI STUDIO) */}
+        {/* 5. BOTTOM MODE STRIP (5 cột đều nhau, chữ tiếng Việt chuẩn dễ đọc, không cắt chữ) */}
         <div
-          className="no-scrollbar"
           style={{
-            display: 'flex',
+            display: 'grid',
+            gridTemplateColumns: 'repeat(5, minmax(0, 1fr))',
             alignItems: 'center',
-            justifyContent: 'space-between',
-            gap: 4,
-            padding: '2px 6px 0',
-            overflowX: 'auto'
+            gap: 2,
+            padding: '2px 2px 2px'
           }}
         >
           {MODES.map((m) => {
@@ -1843,12 +1920,12 @@ export const CameraViewfinder: React.FC<CameraViewfinderProps> = ({
                 style={{
                   background: 'transparent',
                   border: 'none',
-                  padding: '4px 5px',
-                  fontSize: 10,
-                  fontWeight: active ? 800 : 600,
-                  letterSpacing: '0.03em',
-                  color: active ? '#f5b82e' : 'rgba(255,255,255,0.52)',
+                  padding: '5px 2px 7px',
+                  fontSize: 11,
+                  fontWeight: active ? 700 : 500,
+                  color: active ? '#f5b82e' : 'rgba(255,255,255,0.58)',
                   whiteSpace: 'nowrap',
+                  textAlign: 'center',
                   cursor: 'pointer',
                   position: 'relative'
                 }}
@@ -1858,7 +1935,7 @@ export const CameraViewfinder: React.FC<CameraViewfinderProps> = ({
                   <span
                     style={{
                       position: 'absolute',
-                      bottom: 0,
+                      bottom: 1,
                       left: '50%',
                       transform: 'translateX(-50%)',
                       width: 4,
@@ -1873,6 +1950,332 @@ export const CameraViewfinder: React.FC<CameraViewfinderProps> = ({
           })}
         </div>
       </div>
+
+      {/* ══════════════════════════════════════════════════
+          BẢNG CHỈNH SỬA NHANH VỊ TRÍ, ĐỊA ĐIỂM, TỌA ĐỘ & THỜI GIAN
+         ══════════════════════════════════════════════════ */}
+      {showStampSheet && (
+        <div
+          style={{
+            position: 'absolute',
+            inset: 0,
+            zIndex: 58,
+            background: 'rgba(0,0,0,0.65)',
+            backdropFilter: 'blur(6px)',
+            display: 'flex',
+            flexDirection: 'column',
+            justifyContent: 'flex-end'
+          }}
+          onClick={() => setShowStampSheet(false)}
+        >
+          <div
+            className="glass-sheet no-scrollbar"
+            style={{
+              borderTopLeftRadius: 24,
+              borderTopRightRadius: 24,
+              padding: '16px 18px 26px',
+              maxHeight: '84%',
+              overflowY: 'auto',
+              display: 'flex',
+              flexDirection: 'column',
+              gap: 11
+            }}
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div style={{ width: 38, height: 4, borderRadius: 99, background: 'rgba(255,255,255,0.22)', margin: '0 auto 4px' }} />
+
+            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
+              <div style={{ fontSize: 15, fontWeight: 700, display: 'flex', alignItems: 'center', gap: 6 }}>
+                <MapPin size={15} color="#f5b82e" />
+                Thiết bị, Vị trí, Tọa độ &amp; Thời gian
+              </div>
+              <button
+                onClick={() => setShowStampSheet(false)}
+                style={{
+                  width: 30,
+                  height: 30,
+                  borderRadius: '50%',
+                  border: 'none',
+                  background: 'rgba(255,255,255,0.1)',
+                  color: '#fff',
+                  display: 'grid',
+                  placeItems: 'center',
+                  cursor: 'pointer'
+                }}
+              >
+                <X size={15} />
+              </button>
+            </div>
+
+            {/* Điều chỉnh tên Thiết bị chụp ảnh */}
+            <div>
+              <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: 4 }}>
+                <span style={{ fontSize: 11.5, color: 'rgba(255,255,255,0.78)', fontWeight: 600 }}>
+                  Thiết bị chụp ảnh hiển thị
+                </span>
+                <button
+                  onClick={() =>
+                    onUpdateWatermark({
+                      ...settings.watermark,
+                      showDeviceName: !settings.watermark.showDeviceName
+                    })
+                  }
+                  style={{
+                    padding: '2px 8px',
+                    borderRadius: 99,
+                    border: 'none',
+                    background: settings.watermark.showDeviceName ? 'rgba(245,184,46,0.22)' : 'rgba(255,255,255,0.1)',
+                    color: settings.watermark.showDeviceName ? '#f5b82e' : 'rgba(255,255,255,0.6)',
+                    fontSize: 10.5,
+                    fontWeight: 700,
+                    cursor: 'pointer'
+                  }}
+                >
+                  {settings.watermark.showDeviceName ? 'Đang hiện' : 'Đang ẩn'}
+                </button>
+              </div>
+              <input
+                type="text"
+                value={settings.watermark.customDeviceName}
+                onChange={(e) =>
+                  onUpdateWatermark({ ...settings.watermark, customDeviceName: e.target.value })
+                }
+                placeholder="VD: iPhone 11 Pro Max, Fujifilm X100VI, Leica Q3..."
+                style={stampInputStyle}
+              />
+              <div className="no-scrollbar" style={{ display: 'flex', gap: 5, overflowX: 'auto', marginTop: 6 }}>
+                {[
+                  'iPhone 11 Pro Max',
+                  'iPhone 16 Pro Max',
+                  'Fujifilm X100VI',
+                  'Canon EOS R5',
+                  'Sony A7 IV',
+                  'Nikon Z8',
+                  'Leica Q3'
+                ].map((devName) => (
+                  <button
+                    key={devName}
+                    onClick={() =>
+                      onUpdateWatermark({
+                        ...settings.watermark,
+                        showDeviceName: true,
+                        customDeviceName: devName
+                      })
+                    }
+                    style={{
+                      padding: '4px 9px',
+                      borderRadius: 99,
+                      border:
+                        settings.watermark.customDeviceName === devName
+                          ? '1px solid #f5b82e'
+                          : '1px solid rgba(255,255,255,0.14)',
+                      background:
+                        settings.watermark.customDeviceName === devName
+                          ? 'rgba(245,184,46,0.18)'
+                          : 'rgba(255,255,255,0.05)',
+                      color: settings.watermark.customDeviceName === devName ? '#f5b82e' : '#e2e8f0',
+                      fontSize: 10.5,
+                      fontWeight: 600,
+                      whiteSpace: 'nowrap',
+                      cursor: 'pointer',
+                      flexShrink: 0
+                    }}
+                  >
+                    {devName}
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            {/* Chuyển nhanh Tự động GPS / Tùy chỉnh theo ý muốn */}
+            <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 7 }}>
+              <button
+                onClick={() => {
+                  onUpdateWatermark({ ...settings.watermark, useCustomStamp: false });
+                  Haptics.dialTick(settings.hapticsEnabled);
+                }}
+                style={{
+                  padding: '9px 8px',
+                  borderRadius: 11,
+                  border: !settings.watermark.useCustomStamp ? '1px solid #34d399' : '1px solid rgba(255,255,255,0.12)',
+                  background: !settings.watermark.useCustomStamp ? 'rgba(52,211,153,0.16)' : 'rgba(255,255,255,0.04)',
+                  color: !settings.watermark.useCustomStamp ? '#6ee7b7' : '#e2e8f0',
+                  fontSize: 12,
+                  fontWeight: 700,
+                  cursor: 'pointer'
+                }}
+              >
+                Tự động GPS &amp; Giờ máy
+              </button>
+              <button
+                onClick={() => {
+                  onUpdateWatermark({
+                    ...settings.watermark,
+                    useCustomStamp: true,
+                    customLocationName: settings.watermark.customLocationName || geo.locationLabel,
+                    customLatitude:
+                      settings.watermark.customLatitude ||
+                      (geo.latitude !== null ? geo.latitude.toFixed(5) : '21.02851'),
+                    customLongitude:
+                      settings.watermark.customLongitude ||
+                      (geo.longitude !== null ? geo.longitude.toFixed(5) : '105.85417'),
+                    customDateTime: settings.watermark.customDateTime || toDateTimeLocalString(new Date())
+                  });
+                  Haptics.dialTick(settings.hapticsEnabled);
+                }}
+                style={{
+                  padding: '9px 8px',
+                  borderRadius: 11,
+                  border: settings.watermark.useCustomStamp ? '1px solid #f5b82e' : '1px solid rgba(255,255,255,0.12)',
+                  background: settings.watermark.useCustomStamp ? 'rgba(245,184,46,0.18)' : 'rgba(255,255,255,0.04)',
+                  color: settings.watermark.useCustomStamp ? '#f5b82e' : '#e2e8f0',
+                  fontSize: 12,
+                  fontWeight: 700,
+                  cursor: 'pointer'
+                }}
+              >
+                Tùy chỉnh theo ý muốn
+              </button>
+            </div>
+
+            {settings.watermark.useCustomStamp && (
+              <>
+                <div>
+                  <div style={{ fontSize: 11.5, color: 'rgba(255,255,255,0.72)', marginBottom: 4, fontWeight: 600 }}>
+                    Tên địa điểm / Vị trí hiển thị
+                  </div>
+                  <input
+                    type="text"
+                    value={settings.watermark.customLocationName}
+                    onChange={(e) =>
+                      onUpdateWatermark({ ...settings.watermark, customLocationName: e.target.value })
+                    }
+                    placeholder="VD: Hồ Hoàn Kiếm, Hà Nội"
+                    style={stampInputStyle}
+                  />
+                </div>
+
+                <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 8 }}>
+                  <div>
+                    <div style={{ fontSize: 11.5, color: 'rgba(255,255,255,0.72)', marginBottom: 4, fontWeight: 600 }}>
+                      Vĩ độ (Latitude)
+                    </div>
+                    <input
+                      type="text"
+                      inputMode="decimal"
+                      value={settings.watermark.customLatitude}
+                      onChange={(e) =>
+                        onUpdateWatermark({ ...settings.watermark, customLatitude: e.target.value })
+                      }
+                      placeholder="21.02851"
+                      className="mono-num"
+                      style={stampInputStyle}
+                    />
+                  </div>
+                  <div>
+                    <div style={{ fontSize: 11.5, color: 'rgba(255,255,255,0.72)', marginBottom: 4, fontWeight: 600 }}>
+                      Kinh độ (Longitude)
+                    </div>
+                    <input
+                      type="text"
+                      inputMode="decimal"
+                      value={settings.watermark.customLongitude}
+                      onChange={(e) =>
+                        onUpdateWatermark({ ...settings.watermark, customLongitude: e.target.value })
+                      }
+                      placeholder="105.85417"
+                      className="mono-num"
+                      style={stampInputStyle}
+                    />
+                  </div>
+                </div>
+
+                <div>
+                  <div style={{ fontSize: 11.5, color: 'rgba(255,255,255,0.72)', marginBottom: 4, fontWeight: 600 }}>
+                    Ngày &amp; Giờ chụp tùy chọn
+                  </div>
+                  <input
+                    type="datetime-local"
+                    value={settings.watermark.customDateTime}
+                    onChange={(e) =>
+                      onUpdateWatermark({ ...settings.watermark, customDateTime: e.target.value })
+                    }
+                    style={{ ...stampInputStyle, colorScheme: 'dark' }}
+                  />
+                </div>
+
+                {/* Gợi ý nhanh các địa danh phổ biến */}
+                <div>
+                  <div style={{ fontSize: 11, color: 'rgba(255,255,255,0.55)', marginBottom: 5 }}>
+                    Điền nhanh địa điểm mẫu:
+                  </div>
+                  <div className="no-scrollbar" style={{ display: 'flex', gap: 6, overflowX: 'auto' }}>
+                    {[
+                      { label: 'Lấy GPS thật', name: geo.locationLabel, lat: geo.latitude?.toFixed(5) || '20.85148', lng: geo.longitude?.toFixed(5) || '106.68653' },
+                      { label: 'Hà Nội', name: 'Hồ Hoàn Kiếm, Hà Nội', lat: '21.02851', lng: '105.85417' },
+                      { label: 'Hải Phòng', name: 'Nhà hát lớn, Hải Phòng', lat: '20.85610', lng: '106.68220' },
+                      { label: 'Đà Nẵng', name: 'Cầu Rồng, Đà Nẵng', lat: '16.06110', lng: '108.22740' },
+                      { label: 'TP.HCM', name: 'Quận 1, TP. Hồ Chí Minh', lat: '10.77689', lng: '106.70090' },
+                      { label: 'Đà Lạt', name: 'Hồ Xuân Hương, Đà Lạt', lat: '11.94042', lng: '108.45831' }
+                    ].map((loc) => (
+                      <button
+                        key={loc.label}
+                        onClick={() =>
+                          onUpdateWatermark({
+                            ...settings.watermark,
+                            useCustomStamp: true,
+                            customLocationName: loc.name,
+                            customLatitude: loc.lat,
+                            customLongitude: loc.lng
+                          })
+                        }
+                        style={{
+                          padding: '5px 10px',
+                          borderRadius: 99,
+                          border: '1px solid rgba(255,255,255,0.14)',
+                          background: 'rgba(255,255,255,0.06)',
+                          color: '#e2e8f0',
+                          fontSize: 11,
+                          fontWeight: 600,
+                          whiteSpace: 'nowrap',
+                          cursor: 'pointer',
+                          flexShrink: 0
+                        }}
+                      >
+                        {loc.label}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              </>
+            )}
+
+            <button
+              onClick={() => {
+                setShowStampSheet(false);
+                showToast(
+                  settings.watermark.useCustomStamp
+                    ? 'Đã áp dụng Vị trí & Thời gian tùy chỉnh'
+                    : 'Đang dùng GPS & Giờ thực tế'
+                );
+              }}
+              style={{
+                marginTop: 2,
+                padding: '10px',
+                borderRadius: 12,
+                border: 'none',
+                background: '#f5b82e',
+                color: '#000',
+                fontSize: 13,
+                fontWeight: 800,
+                cursor: 'pointer'
+              }}
+            >
+              Xong &amp; Hiển thị trên khung ảnh
+            </button>
+          </div>
+        </div>
+      )}
 
       {/* ══════════════════════════════════════════════════
           THUMB-ZONE FORMAT & NATURAL LOOK BOTTOM SHEET
@@ -2009,4 +2412,15 @@ const topBtnStyle: React.CSSProperties = {
   display: 'grid',
   placeItems: 'center',
   cursor: 'pointer'
+};
+
+const stampInputStyle: React.CSSProperties = {
+  width: '100%',
+  padding: '9px 11px',
+  borderRadius: 10,
+  border: '1px solid rgba(255,255,255,0.16)',
+  background: 'rgba(0,0,0,0.55)',
+  color: '#fff',
+  fontSize: 12.5,
+  outline: 'none'
 };

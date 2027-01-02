@@ -40,6 +40,34 @@ export interface StampPayload {
   settings: WatermarkSettings;
 }
 
+export function resolveEffectiveGeoStamp(
+  geo: GeoStampData,
+  settings: WatermarkSettings
+): GeoStampData {
+  if (!settings.useCustomStamp) return geo;
+
+  const parsedLat = settings.customLatitude.trim() !== '' ? Number(settings.customLatitude) : NaN;
+  const parsedLng = settings.customLongitude.trim() !== '' ? Number(settings.customLongitude) : NaN;
+  const parsedDate = settings.customDateTime.trim() !== '' ? new Date(settings.customDateTime) : null;
+
+  return {
+    ...geo,
+    latitude: !Number.isNaN(parsedLat) && Math.abs(parsedLat) <= 90 ? parsedLat : geo.latitude,
+    longitude: !Number.isNaN(parsedLng) && Math.abs(parsedLng) <= 180 ? parsedLng : geo.longitude,
+    locationLabel: settings.customLocationName.trim() || geo.locationLabel,
+    timestamp: parsedDate && !Number.isNaN(parsedDate.getTime()) ? parsedDate : geo.timestamp
+  };
+}
+
+export function toDateTimeLocalString(date: Date): string {
+  const yyyy = date.getFullYear();
+  const mm = String(date.getMonth() + 1).padStart(2, '0');
+  const dd = String(date.getDate()).padStart(2, '0');
+  const hh = String(date.getHours()).padStart(2, '0');
+  const min = String(date.getMinutes()).padStart(2, '0');
+  return `${yyyy}-${mm}-${dd}T${hh}:${min}`;
+}
+
 /**
  * Stamps GPS coordinates, location label, date/time, and camera simulation profile
  * onto the final captured photo canvas.
@@ -48,8 +76,9 @@ export function applyPhotoWatermark(
   sourceCanvas: HTMLCanvasElement,
   payload: StampPayload
 ): HTMLCanvasElement {
-  const { geo, profile, lensLabel, iso, shutterSpeed, settings } = payload;
+  const { profile, lensLabel, iso, shutterSpeed, settings } = payload;
   if (!settings.enabled) return sourceCanvas;
+  const geo = resolveEffectiveGeoStamp(payload.geo, settings);
 
   const w = sourceCanvas.width;
   const h = sourceCanvas.height;
@@ -76,11 +105,15 @@ export function applyPhotoWatermark(
     const titleSize = Math.max(15, Math.round(barH * 0.25));
     const subSize = Math.max(11, Math.round(barH * 0.175));
 
-    // Left: Brand + Film Simulation
+    // Left: Device Name / Brand + Film Simulation
     ctx.fillStyle = '#f8fafc';
-    ctx.font = `700 ${titleSize}px -apple-system, BlinkMacSystemFont, sans-serif`;
+    ctx.font = `700 ${titleSize}px "Be Vietnam Pro", -apple-system, BlinkMacSystemFont, sans-serif`;
     ctx.textBaseline = 'bottom';
-    ctx.fillText('CameraAi.LTD', padX, midY - 2);
+    const deviceTitle =
+      settings.showDeviceName && settings.customDeviceName.trim()
+        ? `${settings.customDeviceName.trim()}  •  CameraAi.LTD`
+        : 'CameraAi.LTD';
+    ctx.fillText(deviceTitle, padX, midY - 2);
 
     if (settings.showProfileBadge) {
       ctx.fillStyle = '#f5b82e';
@@ -154,11 +187,15 @@ export function applyPhotoWatermark(
       ctx.font = `600 ${Math.round(fontSize * 0.92)}px -apple-system, sans-serif`;
       ctx.fillText(geo.locationLabel, w - pad, y);
     }
-    if (settings.showProfileBadge) {
+    if (settings.showProfileBadge || settings.showDeviceName) {
       ctx.textAlign = 'left';
       ctx.fillStyle = 'rgba(255, 178, 92, 0.92)';
-      ctx.font = `700 ${Math.round(fontSize * 0.95)}px ui-monospace, monospace`;
-      ctx.fillText(`CameraAi.LTD // ${profile.brand} ${profile.shortName}`, pad, h - pad);
+      ctx.font = `700 ${Math.round(fontSize * 0.95)}px "JetBrains Mono", ui-monospace, monospace`;
+      const devLabel =
+        settings.showDeviceName && settings.customDeviceName.trim()
+          ? `${settings.customDeviceName.trim()} // `
+          : 'CameraAi.LTD // ';
+      ctx.fillText(`${devLabel}${profile.brand} ${profile.shortName}`, pad, h - pad);
     }
     ctx.restore();
     return out;
@@ -166,6 +203,9 @@ export function applyPhotoWatermark(
 
   // Default: minimal-hud translucent dark glass pill at bottom-left
   const lines: string[] = [];
+  if (settings.showDeviceName && settings.customDeviceName.trim()) {
+    lines.push(`📷 ${settings.customDeviceName.trim()}`);
+  }
   if (settings.showDateTime) lines.push(dt.full);
   if (settings.showLocationName) lines.push(geo.locationLabel);
   if (settings.showCoordinates) lines.push(`GPS ${coords}`);
@@ -180,8 +220,8 @@ export function applyPhotoWatermark(
   }
   if (lines.length === 0) return out;
 
-  const lineH = Math.round(fontSize * 1.38);
-  ctx.font = `600 ${fontSize}px ui-monospace, SFMono-Regular, monospace`;
+  const lineH = Math.round(fontSize * 1.42);
+  ctx.font = `600 ${fontSize}px "Be Vietnam Pro", -apple-system, sans-serif`;
   let maxTextW = 0;
   for (const l of lines) {
     maxTextW = Math.max(maxTextW, ctx.measureText(l).width);

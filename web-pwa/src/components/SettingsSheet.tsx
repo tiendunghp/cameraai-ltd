@@ -1,16 +1,19 @@
 import React from 'react';
 import { X, Hand, MapPin, Cpu, Sparkles, Sliders, Volume2 } from 'lucide-react';
-import { AppSettings } from '../types';
+import { AppSettings, GeoStampData } from '../types';
 import { detectDeviceCapabilities } from '../engine/deviceProfile';
+import { toDateTimeLocalString } from '../engine/watermark';
 
 interface SettingsSheetProps {
   settings: AppSettings;
+  geo: GeoStampData;
   onChange: (next: AppSettings) => void;
   onClose: () => void;
 }
 
 export const SettingsSheet: React.FC<SettingsSheetProps> = ({
   settings,
+  geo,
   onChange,
   onClose
 }) => {
@@ -99,6 +102,22 @@ export const SettingsSheet: React.FC<SettingsSheetProps> = ({
           {settings.watermark.enabled && (
             <>
               <ToggleRow
+                label="Tên thiết bị chụp ảnh"
+                checked={settings.watermark.showDeviceName}
+                onChange={(v) => patchWatermark({ showDeviceName: v })}
+              />
+              {settings.watermark.showDeviceName && (
+                <div style={{ marginBottom: 6 }}>
+                  <input
+                    type="text"
+                    value={settings.watermark.customDeviceName}
+                    onChange={(e) => patchWatermark({ customDeviceName: e.target.value })}
+                    placeholder="VD: iPhone 11 Pro Max, Fujifilm X100VI..."
+                    style={keyInputStyle}
+                  />
+                </div>
+              )}
+              <ToggleRow
                 label="Tọa độ GPS (Vĩ độ / Kinh độ)"
                 checked={settings.watermark.showCoordinates}
                 onChange={(v) => patchWatermark({ showCoordinates: v })}
@@ -118,6 +137,61 @@ export const SettingsSheet: React.FC<SettingsSheetProps> = ({
                 checked={settings.watermark.showProfileBadge}
                 onChange={(v) => patchWatermark({ showProfileBadge: v, showExif: v })}
               />
+              <ToggleRow
+                label="Tùy chỉnh thủ công Vị trí, Tọa độ & Thời gian"
+                sub="Tự nhập tên địa điểm, vĩ độ/kinh độ và ngày giờ theo ý muốn"
+                checked={settings.watermark.useCustomStamp}
+                onChange={(v) =>
+                  patchWatermark({
+                    useCustomStamp: v,
+                    customLocationName: settings.watermark.customLocationName || geo.locationLabel,
+                    customLatitude:
+                      settings.watermark.customLatitude ||
+                      (geo.latitude !== null ? geo.latitude.toFixed(5) : '21.02851'),
+                    customLongitude:
+                      settings.watermark.customLongitude ||
+                      (geo.longitude !== null ? geo.longitude.toFixed(5) : '105.85417'),
+                    customDateTime: settings.watermark.customDateTime || toDateTimeLocalString(new Date())
+                  })
+                }
+              />
+              {settings.watermark.useCustomStamp && (
+                <div style={{ display: 'flex', flexDirection: 'column', gap: 7, marginTop: 4, marginBottom: 8 }}>
+                  <input
+                    type="text"
+                    value={settings.watermark.customLocationName}
+                    onChange={(e) => patchWatermark({ customLocationName: e.target.value })}
+                    placeholder="Tên địa điểm (VD: Hồ Hoàn Kiếm, Hà Nội)"
+                    style={keyInputStyle}
+                  />
+                  <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 6 }}>
+                    <input
+                      type="text"
+                      inputMode="decimal"
+                      value={settings.watermark.customLatitude}
+                      onChange={(e) => patchWatermark({ customLatitude: e.target.value })}
+                      placeholder="Vĩ độ (21.02851)"
+                      className="mono-num"
+                      style={keyInputStyle}
+                    />
+                    <input
+                      type="text"
+                      inputMode="decimal"
+                      value={settings.watermark.customLongitude}
+                      onChange={(e) => patchWatermark({ customLongitude: e.target.value })}
+                      placeholder="Kinh độ (105.85417)"
+                      className="mono-num"
+                      style={keyInputStyle}
+                    />
+                  </div>
+                  <input
+                    type="datetime-local"
+                    value={settings.watermark.customDateTime}
+                    onChange={(e) => patchWatermark({ customDateTime: e.target.value })}
+                    style={{ ...keyInputStyle, colorScheme: 'dark' }}
+                  />
+                </div>
+              )}
               <div style={{ marginTop: 8 }}>
                 <div style={{ fontSize: 11, color: 'rgba(255,255,255,0.6)', marginBottom: 6 }}>
                   Kiểu hiển thị dấu ảnh

@@ -302,11 +302,11 @@ struct AIStudioEditorView: View {
                 }
 
                 // Thanh chuyển nhóm công cụ dưới cùng
-                HStack {
-                    tabButton("PHÉP MÀU AI", index: 0)
-                    tabButton("BỘ MÀU", index: 1)
-                    tabButton("CHỈNH TAY", index: 2)
-                    tabButton("LÀM ĐẸP AI", index: 3)
+                HStack(spacing: 4) {
+                    tabButton("Phép màu AI", index: 0)
+                    tabButton("Bộ màu", index: 1)
+                    tabButton("Chỉnh tay", index: 2)
+                    tabButton("Làm đẹp AI", index: 3)
                 }
                 .padding(.top, 4)
                 .opacity(isDraggingDial ? 0 : 1)

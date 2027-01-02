@@ -65,11 +65,11 @@ export const RulerDial: React.FC<RulerDialProps> = ({
           alignItems: 'center',
           justifyContent: 'space-between',
           marginBottom: 4,
-          fontSize: 11
+          fontSize: 11.5
         }}
       >
-        <span style={{ color: 'rgba(255,255,255,0.62)', fontWeight: 600, letterSpacing: '0.04em' }}>
-          {label.toUpperCase()}
+        <span style={{ color: 'rgba(255,255,255,0.72)', fontWeight: 600 }}>
+          {label}
         </span>
         <span
           className="mono-num"

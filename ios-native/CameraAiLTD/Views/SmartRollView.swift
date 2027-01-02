@@ -101,9 +101,20 @@ struct SettingsView: View {
     var body: some View {
         NavigationStack {
             Form {
-                Section("Dấu Vị trí (GPS) & Ngày giờ khi chụp") {
-                    Toggle("Gắn vị trí & ngày giờ lên ảnh", isOn: $app.watermark.enabled)
+                Section("Thiết bị, Vị trí (GPS) & Ngày giờ khi chụp") {
+                    Toggle("Gắn thông tin lên ảnh khi chụp", isOn: $app.watermark.enabled)
                     if app.watermark.enabled {
+                        Toggle("Hiển thị tên thiết bị chụp", isOn: $app.watermark.showDeviceName)
+                        if app.watermark.showDeviceName {
+                            TextField("Tên thiết bị (VD: iPhone 11 Pro Max)", text: $app.watermark.customDeviceName)
+                        }
+                        Toggle("Tùy chỉnh thủ công vị trí, tọa độ & giờ", isOn: $app.watermark.useCustomStamp)
+                        if app.watermark.useCustomStamp {
+                            TextField("Tên địa điểm tùy chọn", text: $app.watermark.customLocationName)
+                            TextField("Vĩ độ (Latitude)", text: $app.watermark.customLatitude)
+                            TextField("Kinh độ (Longitude)", text: $app.watermark.customLongitude)
+                            DatePicker("Ngày & Giờ tùy chọn", selection: $app.watermark.customDate)
+                        }
                         Toggle("Tọa độ GPS (Vĩ độ / Kinh độ)", isOn: $app.watermark.showCoordinates)
                         Toggle("Tên địa điểm", isOn: $app.watermark.showLocationName)
                         Toggle("Ngày & Giờ chụp", isOn: $app.watermark.showDateTime)

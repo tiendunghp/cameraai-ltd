@@ -3,11 +3,11 @@ import UIKit
 import CoreLocation
 
 enum CameraMode: String, CaseIterable, Identifiable {
-    case video = "QUAY PHIM"
-    case photo = "CHỤP ẢNH"
-    case proRaw = "ẢNH RAW"
-    case longExp = "PHƠI SÁNG"
-    case aiStudio = "STUDIO AI"
+    case video = "Quay phim"
+    case photo = "Chụp ảnh"
+    case proRaw = "Ảnh RAW"
+    case longExp = "Phơi sáng"
+    case aiStudio = "Studio AI"
 
     var id: String { rawValue }
 }
@@ -66,11 +66,18 @@ struct AIRetouchPromptPreset: Identifiable {
 
 struct WatermarkConfig: Codable, Equatable {
     var enabled: Bool = true
+    var showDeviceName: Bool = true
+    var customDeviceName: String = UIDevice.current.name
     var showCoordinates: Bool = true
     var showLocationName: Bool = true
     var showDateTime: Bool = true
     var showProfileBadge: Bool = true
     var style: WatermarkStyle = .minimalHUD
+    var useCustomStamp: Bool = false
+    var customLocationName: String = ""
+    var customLatitude: String = ""
+    var customLongitude: String = ""
+    var customDate: Date = Date()
 }
 
 struct CapturedPhotoItem: Identifiable {

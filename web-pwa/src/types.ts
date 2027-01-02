@@ -62,9 +62,19 @@ export interface WatermarkSettings {
   showCoordinates: boolean;
   showLocationName: boolean;
   showDateTime: boolean;
+  showDeviceName: boolean;
   showProfileBadge: boolean;
   showExif: boolean;
   style: 'minimal-hud' | 'film-frame' | 'leica-bar';
+  /** Tên thiết bị chụp ảnh hiển thị trên màn hình & dấu ảnh (có thể tùy chỉnh) */
+  customDeviceName: string;
+  /** Bật tùy chỉnh thủ công vị trí, tọa độ & ngày giờ thay vì lấy tự động */
+  useCustomStamp: boolean;
+  customLocationName: string;
+  customLatitude: string;
+  customLongitude: string;
+  /** Chuỗi dạng YYYY-MM-DDTHH:mm (để trống = dùng thời gian thực) */
+  customDateTime: string;
 }
 
 export interface AppSettings {

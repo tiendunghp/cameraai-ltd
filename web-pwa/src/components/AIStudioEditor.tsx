@@ -48,7 +48,7 @@ interface AIStudioEditorProps {
   onSaveEdited: (updated: CapturedItem) => void;
 }
 
-type EditorTab = 'PHÉP MÀU AI' | 'BỘ MÀU' | 'CHỈNH TAY' | 'LÀM ĐẸP AI';
+type EditorTab = 'Phép màu AI' | 'Bộ màu' | 'Chỉnh tay' | 'Làm đẹp AI';
 type AdjustKey =
   | 'exposure'
   | 'contrast'
@@ -113,7 +113,7 @@ export const AIStudioEditor: React.FC<AIStudioEditorProps> = ({
   const [adj, setAdj] = useState<EditAdjustments>(initialAdj);
   const [workingImgSrc, setWorkingImgSrc] = useState<string>(item.dataUrl);
 
-  const [activeTab, setActiveTab] = useState<EditorTab>('LÀM ĐẸP AI');
+  const [activeTab, setActiveTab] = useState<EditorTab>('Làm đẹp AI');
   const [looksBrand, setLooksBrand] = useState<CameraBrand>(item.brand || 'Fujifilm');
   const [activeAdjust, setActiveAdjust] = useState<AdjustKey>('exposure');
   const [activeRetouch, setActiveRetouch] = useState<RetouchKey>('skinSmooth');
@@ -834,7 +834,7 @@ export const AIStudioEditor: React.FC<AIStudioEditorProps> = ({
         }}
       >
         {/* ── TAB 1: PHÉP MÀU AI ── */}
-        {activeTab === 'PHÉP MÀU AI' && (
+        {activeTab === 'Phép màu AI' && (
           <div style={{ display: 'flex', flexDirection: 'column', gap: 7 }}>
             {/* Thanh chọn nhanh Động cơ AI (AI Cục bộ / Gemini / ChatGPT) */}
             <AIEngineSwitcherBar
@@ -964,7 +964,7 @@ export const AIStudioEditor: React.FC<AIStudioEditorProps> = ({
         )}
 
         {/* ── TAB 2: BỘ MÀU GIẢ LẬP HÃNG MÁY ẢNH ── */}
-        {activeTab === 'BỘ MÀU' && (
+        {activeTab === 'Bộ màu' && (
           <div style={{ display: 'flex', flexDirection: 'column', gap: 7 }}>
             <RulerDial
               label={`Độ đậm màu (${activeProfile.brand} • ${activeProfile.shortName})`}
@@ -978,20 +978,21 @@ export const AIStudioEditor: React.FC<AIStudioEditorProps> = ({
               onDragStateChange={setIsDraggingDial}
             />
 
-            <div className="no-scrollbar" style={{ display: 'flex', gap: 5, overflowX: 'auto' }}>
+            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(6, minmax(0, 1fr))', gap: 4 }}>
               {CAMERA_BRANDS.map((b) => (
                 <button
                   key={b.id}
                   onClick={() => setLooksBrand(b.id)}
                   style={{
-                    padding: '4px 10px',
-                    borderRadius: 99,
+                    padding: '5px 2px',
+                    borderRadius: 9,
                     border: looksBrand === b.id ? '1px solid #f5b82e' : '1px solid rgba(255,255,255,0.1)',
                     background: looksBrand === b.id ? 'rgba(245,184,46,0.18)' : 'rgba(255,255,255,0.05)',
                     color: looksBrand === b.id ? '#f5b82e' : '#e2e8f0',
                     fontSize: 10.5,
                     fontWeight: 700,
                     whiteSpace: 'nowrap',
+                    textAlign: 'center',
                     cursor: 'pointer'
                   }}
                 >
@@ -1042,7 +1043,7 @@ export const AIStudioEditor: React.FC<AIStudioEditorProps> = ({
         )}
 
         {/* ── TAB 3: CHỈNH TAY (RULER DIAL) ── */}
-        {activeTab === 'CHỈNH TAY' && (
+        {activeTab === 'Chỉnh tay' && (
           <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
             <RulerDial
               label={currentAdjustCfg.label}
@@ -1090,21 +1091,25 @@ export const AIStudioEditor: React.FC<AIStudioEditorProps> = ({
         )}
 
         {/* ── TAB 4: LÀM ĐẸP AI (RETOUCH TÍCH HỢP GEMINI / CHATGPT & KHO PROMPT SẴN) ── */}
-        {activeTab === 'LÀM ĐẸP AI' && (
-          <div style={{ display: 'flex', flexDirection: 'column', gap: 7 }}>
-            {/* Hàng trên: Chuyển AI (AI Cục bộ / Gemini / ChatGPT) + Nút chuyển Kho Prompt / Chỉnh tay */}
-            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 6 }}>
-              <AIEngineSwitcherBar
-                provider={settings.aiCloudProvider}
-                hasKey={hasActiveCloudKey}
-                onSelect={selectAIEngine}
-                onOpenApiModal={() => setShowApiModal(true)}
-                compact
-              />
+        {activeTab === 'Làm đẹp AI' && (
+          <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+            {/* Hàng 1: Chọn bộ máy AI (tách riêng 1 hàng thoáng, không bao giờ đè chữ) */}
+            <AIEngineSwitcherBar
+              provider={settings.aiCloudProvider}
+              hasKey={hasActiveCloudKey}
+              onSelect={selectAIEngine}
+              onOpenApiModal={() => setShowApiModal(true)}
+            />
+
+            {/* Hàng 2: Chuyển chế độ Mẫu AI / Thanh kéo + Tiêu đề rõ ràng */}
+            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8 }}>
+              <span style={{ fontSize: 11, fontWeight: 600, color: 'rgba(255,255,255,0.65)' }}>
+                {retouchSubMode === 'prompts' ? 'Chọn chủ đề prompt mẫu' : 'Tinh chỉnh làm đẹp thủ công'}
+              </span>
               <div
                 style={{
                   display: 'flex',
-                  background: 'rgba(255,255,255,0.07)',
+                  background: 'rgba(255,255,255,0.08)',
                   borderRadius: 99,
                   padding: 2,
                   flexShrink: 0
@@ -1113,12 +1118,12 @@ export const AIStudioEditor: React.FC<AIStudioEditorProps> = ({
                 <button
                   onClick={() => setRetouchSubMode('prompts')}
                   style={{
-                    padding: '4px 8px',
+                    padding: '4px 10px',
                     borderRadius: 99,
                     border: 'none',
                     background: retouchSubMode === 'prompts' ? '#f5b82e' : 'transparent',
-                    color: retouchSubMode === 'prompts' ? '#000' : 'rgba(255,255,255,0.72)',
-                    fontSize: 10,
+                    color: retouchSubMode === 'prompts' ? '#000' : 'rgba(255,255,255,0.78)',
+                    fontSize: 10.5,
                     fontWeight: 700,
                     cursor: 'pointer'
                   }}
@@ -1128,12 +1133,12 @@ export const AIStudioEditor: React.FC<AIStudioEditorProps> = ({
                 <button
                   onClick={() => setRetouchSubMode('manual')}
                   style={{
-                    padding: '4px 8px',
+                    padding: '4px 10px',
                     borderRadius: 99,
                     border: 'none',
                     background: retouchSubMode === 'manual' ? '#f5b82e' : 'transparent',
-                    color: retouchSubMode === 'manual' ? '#000' : 'rgba(255,255,255,0.72)',
-                    fontSize: 10,
+                    color: retouchSubMode === 'manual' ? '#000' : 'rgba(255,255,255,0.78)',
+                    fontSize: 10.5,
                     fontWeight: 700,
                     cursor: 'pointer'
                   }}
@@ -1146,7 +1151,7 @@ export const AIStudioEditor: React.FC<AIStudioEditorProps> = ({
             {retouchSubMode === 'prompts' ? (
               <>
                 {/* Danh mục Prompt sẵn: Ảnh chứng minh | Ảnh chân dung | Ảnh phong cảnh | Ảnh Streetlife | ... */}
-                <div className="no-scrollbar" style={{ display: 'flex', gap: 5, overflowX: 'auto' }}>
+                <div className="no-scrollbar" style={{ display: 'flex', gap: 6, overflowX: 'auto', paddingRight: 12 }}>
                   {PROMPT_CATEGORIES.map((cat) => {
                     const active = selectedPromptCat === cat.id;
                     return (
@@ -1157,13 +1162,13 @@ export const AIStudioEditor: React.FC<AIStudioEditorProps> = ({
                           setSelectedPromptCat(cat.id);
                         }}
                         style={{
-                          padding: '5px 10px',
+                          padding: '5px 11px',
                           borderRadius: 99,
-                          border: active ? '1px solid #f5b82e' : '1px solid rgba(255,255,255,0.11)',
+                          border: active ? '1px solid #f5b82e' : '1px solid rgba(255,255,255,0.12)',
                           background: active ? 'rgba(245,184,46,0.2)' : 'rgba(255,255,255,0.05)',
-                          color: active ? '#f5b82e' : 'rgba(255,255,255,0.78)',
-                          fontSize: 10.5,
-                          fontWeight: 700,
+                          color: active ? '#f5b82e' : 'rgba(255,255,255,0.84)',
+                          fontSize: 11,
+                          fontWeight: 600,
                           whiteSpace: 'nowrap',
                           cursor: 'pointer',
                           flexShrink: 0
@@ -1175,32 +1180,31 @@ export const AIStudioEditor: React.FC<AIStudioEditorProps> = ({
                   })}
                 </div>
 
-                {/* Danh sách Prompt mẫu theo danh mục đang chọn */}
-                <div className="no-scrollbar" style={{ display: 'flex', gap: 7, overflowX: 'auto', paddingBottom: 2 }}>
+                {/* Danh sách Prompt mẫu theo danh mục (đủ rộng & tự xuống dòng, không mất chữ) */}
+                <div className="no-scrollbar" style={{ display: 'flex', gap: 8, overflowX: 'auto', paddingBottom: 2, paddingRight: 12 }}>
                   {categoryPresets.map((preset) => (
                     <button
                       key={preset.id}
                       disabled={isProcessingAI}
                       onClick={() => runPromptEdit(preset.prompt, preset)}
                       style={{
-                        minWidth: 168,
-                        maxWidth: 192,
-                        padding: '8px 10px',
+                        width: 204,
+                        padding: '9px 11px',
                         borderRadius: 12,
-                        border: '1px solid rgba(245,184,46,0.25)',
-                        background: 'rgba(255,255,255,0.05)',
+                        border: '1px solid rgba(245,184,46,0.28)',
+                        background: 'rgba(255,255,255,0.06)',
                         textAlign: 'left',
                         cursor: isProcessingAI ? 'wait' : 'pointer',
                         flexShrink: 0,
                         display: 'flex',
                         flexDirection: 'column',
-                        gap: 3
+                        gap: 4
                       }}
                     >
-                      <div style={{ fontSize: 11, fontWeight: 700, color: '#fef08a', lineHeight: 1.25 }}>
+                      <div style={{ fontSize: 11.5, fontWeight: 700, color: '#fef08a', lineHeight: 1.32, whiteSpace: 'normal' }}>
                         ✦ {preset.title}
                       </div>
-                      <div style={{ fontSize: 9.8, color: 'rgba(255,255,255,0.62)', lineHeight: 1.3 }}>
+                      <div style={{ fontSize: 10.5, color: 'rgba(255,255,255,0.7)', lineHeight: 1.38, whiteSpace: 'normal' }}>
                         {preset.subtitle}
                       </div>
                     </button>
@@ -1332,10 +1336,10 @@ export const AIStudioEditor: React.FC<AIStudioEditorProps> = ({
         >
           {(
             [
-              { id: 'PHÉP MÀU AI', icon: <Sparkles size={13} /> },
-              { id: 'BỘ MÀU', icon: <Palette size={13} /> },
-              { id: 'CHỈNH TAY', icon: <Sliders size={13} /> },
-              { id: 'LÀM ĐẸP AI', icon: <UserCheck size={13} /> }
+              { id: 'Phép màu AI', icon: <Sparkles size={14} /> },
+              { id: 'Bộ màu', icon: <Palette size={14} /> },
+              { id: 'Chỉnh tay', icon: <Sliders size={14} /> },
+              { id: 'Làm đẹp AI', icon: <UserCheck size={14} /> }
             ] as const
           ).map((t) => {
             const active = activeTab === t.id;
@@ -1354,10 +1358,10 @@ export const AIStudioEditor: React.FC<AIStudioEditorProps> = ({
                   flexDirection: 'column',
                   alignItems: 'center',
                   gap: 3,
-                  color: active ? '#f5b82e' : 'rgba(255,255,255,0.52)',
-                  fontSize: 9.2,
-                  fontWeight: active ? 800 : 600,
-                  letterSpacing: '0.02em',
+                  color: active ? '#f5b82e' : 'rgba(255,255,255,0.58)',
+                  fontSize: 10.5,
+                  fontWeight: active ? 700 : 500,
+                  whiteSpace: 'nowrap',
                   cursor: 'pointer'
                 }}
               >
@@ -1519,21 +1523,17 @@ export const AIStudioEditor: React.FC<AIStudioEditorProps> = ({
 const AIEngineSwitcherBar: React.FC<{
   provider: AIProvider;
   hasKey: boolean;
-  compact?: boolean;
   onSelect: (p: AIProvider) => void;
   onOpenApiModal: () => void;
-}> = ({ provider, hasKey, compact, onSelect, onOpenApiModal }) => (
+}> = ({ provider, hasKey, onSelect, onOpenApiModal }) => (
   <div
     style={{
-      display: 'flex',
+      display: 'grid',
+      gridTemplateColumns: 'repeat(4, minmax(0, 1fr))',
       alignItems: 'center',
-      gap: 4,
-      flexWrap: 'nowrap',
-      overflowX: 'auto',
-      flex: 1,
-      minWidth: 0
+      gap: 5,
+      width: '100%'
     }}
-    className="no-scrollbar"
   >
     {AI_ENGINES.map((eng) => {
       const active = provider === eng.id;
@@ -1542,19 +1542,19 @@ const AIEngineSwitcherBar: React.FC<{
           key={eng.id}
           onClick={() => onSelect(eng.id)}
           style={{
-            padding: compact ? '4px 8px' : '5px 10px',
-            borderRadius: 99,
+            padding: '5px 4px',
+            borderRadius: 9,
             border: active ? `1px solid ${eng.color}` : '1px solid rgba(255,255,255,0.12)',
-            background: active ? 'rgba(255,255,255,0.12)' : 'rgba(255,255,255,0.04)',
-            color: active ? eng.color : 'rgba(255,255,255,0.7)',
-            fontSize: 10,
+            background: active ? 'rgba(255,255,255,0.13)' : 'rgba(255,255,255,0.04)',
+            color: active ? eng.color : 'rgba(255,255,255,0.78)',
+            fontSize: 10.5,
             fontWeight: 700,
             whiteSpace: 'nowrap',
             cursor: 'pointer',
             display: 'flex',
             alignItems: 'center',
-            gap: 4,
-            flexShrink: 0
+            justifyContent: 'center',
+            gap: 4
           }}
         >
           <span
@@ -1562,10 +1562,11 @@ const AIEngineSwitcherBar: React.FC<{
               width: 6,
               height: 6,
               borderRadius: '50%',
-              background: active ? eng.color : 'rgba(255,255,255,0.3)'
+              background: active ? eng.color : 'rgba(255,255,255,0.3)',
+              flexShrink: 0
             }}
           />
-          {eng.label}
+          <span>{eng.label}</span>
         </button>
       );
     })}
@@ -1573,23 +1574,23 @@ const AIEngineSwitcherBar: React.FC<{
       onClick={onOpenApiModal}
       title="Nhập khóa API Gemini / ChatGPT"
       style={{
-        padding: compact ? '4px 7px' : '5px 9px',
-        borderRadius: 99,
-        border: hasKey ? '1px solid rgba(52,211,153,0.45)' : '1px solid rgba(245,184,46,0.4)',
+        padding: '5px 4px',
+        borderRadius: 9,
+        border: hasKey ? '1px solid rgba(52,211,153,0.45)' : '1px solid rgba(245,184,46,0.42)',
         background: 'rgba(255,255,255,0.06)',
         color: hasKey ? '#6ee7b7' : '#fde68a',
-        fontSize: 10,
+        fontSize: 10.5,
         fontWeight: 700,
         display: 'flex',
         alignItems: 'center',
+        justifyContent: 'center',
         gap: 3,
         whiteSpace: 'nowrap',
-        cursor: 'pointer',
-        flexShrink: 0
+        cursor: 'pointer'
       }}
     >
-      <KeyRound size={10} />
-      {hasKey ? 'Đã nối' : 'Khóa API'}
+      <KeyRound size={11} />
+      <span>{hasKey ? 'Đã nối' : 'Khóa API'}</span>
     </button>
   </div>
 );

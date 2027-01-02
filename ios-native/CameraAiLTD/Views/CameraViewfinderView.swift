@@ -18,6 +18,7 @@ struct CameraViewfinderView: View {
     @State private var showBrandDrawer = true
     @State private var showManualBar = false
     @State private var showFormatSheet = false
+    @State private var showStampSheet = false
     @State private var isDraggingDial = false
     @State private var focusPoint: CGPoint?
     @State private var evDraft: Double = 0
@@ -282,29 +283,46 @@ struct CameraViewfinderView: View {
                                     .padding(.bottom, 4)
                             }
 
-                            // LIVE GPS COORDINATES + LOCATION + DATE/TIME HUD
+                            // LIVE DEVICE + GPS COORDINATES + LOCATION + DATE/TIME HUD (chạm để tùy chỉnh)
                             if app.watermark.enabled && !isDraggingDial {
                                 HStack {
-                                    VStack(alignment: .leading, spacing: 2) {
-                                        if app.watermark.showDateTime {
-                                            Text(location.formattedDateTime)
-                                                .font(.system(size: 10, weight: .bold, design: .monospaced))
-                                                .foregroundColor(amber)
+                                    Button {
+                                        showStampSheet = true
+                                    } label: {
+                                        VStack(alignment: .leading, spacing: 2) {
+                                            if app.watermark.showDeviceName {
+                                                HStack(spacing: 4) {
+                                                    Image(systemName: "camera.fill")
+                                                        .font(.system(size: 9))
+                                                        .foregroundColor(amber)
+                                                    Text(app.watermark.customDeviceName.isEmpty ? "iPhone" : app.watermark.customDeviceName)
+                                                        .font(.system(size: 10.5, weight: .bold))
+                                                        .foregroundColor(.white)
+                                                    Image(systemName: "pencil")
+                                                        .font(.system(size: 8.5))
+                                                        .foregroundColor(.white.opacity(0.6))
+                                                }
+                                            }
+                                            if app.watermark.showDateTime {
+                                                Text(location.effectiveDateTime(config: app.watermark))
+                                                    .font(.system(size: 10, weight: .bold, design: .monospaced))
+                                                    .foregroundColor(amber)
+                                            }
+                                            if app.watermark.showLocationName {
+                                                Text(location.effectiveLocationName(config: app.watermark))
+                                                    .font(.system(size: 10, weight: .medium))
+                                                    .foregroundColor(.white)
+                                            }
+                                            if app.watermark.showCoordinates {
+                                                Text("GPS \(location.effectiveCoordinates(config: app.watermark))")
+                                                    .font(.system(size: 9.5, weight: .medium, design: .monospaced))
+                                                    .foregroundColor(.white.opacity(0.75))
+                                            }
                                         }
-                                        if app.watermark.showLocationName {
-                                            Text(location.locationName)
-                                                .font(.system(size: 10, weight: .medium))
-                                                .foregroundColor(.white)
-                                        }
-                                        if app.watermark.showCoordinates {
-                                            Text("GPS \(location.formattedCoordinates)")
-                                                .font(.system(size: 9.5, weight: .medium, design: .monospaced))
-                                                .foregroundColor(.white.opacity(0.75))
-                                        }
+                                        .padding(.horizontal, 10)
+                                        .padding(.vertical, 6)
+                                        .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 12))
                                     }
-                                    .padding(.horizontal, 10)
-                                    .padding(.vertical, 6)
-                                    .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 12))
                                     Spacer()
                                 }
                             }
@@ -524,8 +542,8 @@ struct CameraViewfinderView: View {
                 }
                 .padding(.horizontal, 22)
 
-                // Bottom Mode Strip
-                HStack(spacing: 14) {
+                // Bottom Mode Strip (5 cột cân đối, không cắt chữ tiếng Việt)
+                HStack(spacing: 4) {
                     ForEach(CameraMode.allCases) { m in
                         Button {
                             guard !camera.isRecording else { return }
@@ -533,8 +551,11 @@ struct CameraViewfinderView: View {
                             HapticsManager.shared.dialTick(enabled: app.hapticsEnabled)
                         } label: {
                             Text(m.rawValue)
-                                .font(.system(size: 10.5, weight: selectedMode == m ? .heavy : .semibold))
-                                .foregroundColor(selectedMode == m ? amber : .white.opacity(0.5))
+                                .font(.system(size: 11, weight: selectedMode == m ? .bold : .medium))
+                                .lineLimit(1)
+                                .minimumScaleFactor(0.82)
+                                .foregroundColor(selectedMode == m ? amber : .white.opacity(0.6))
+                                .frame(maxWidth: .infinity)
                         }
                     }
                 }
@@ -556,6 +577,32 @@ struct CameraViewfinderView: View {
         .onDisappear {
             camera.stop()
             compAI.stop()
+        }
+        .sheet(isPresented: $showStampSheet) {
+            NavigationStack {
+                Form {
+                    Section("Thiết bị chụp ảnh hiển thị") {
+                        Toggle("Hiển thị tên thiết bị", isOn: $app.watermark.showDeviceName)
+                        TextField("VD: iPhone 11 Pro Max, Leica Q3...", text: $app.watermark.customDeviceName)
+                    }
+                    Section("Vị trí, Tọa độ & Thời gian") {
+                        Toggle("Tùy chỉnh thủ công theo ý muốn", isOn: $app.watermark.useCustomStamp)
+                        if app.watermark.useCustomStamp {
+                            TextField("Tên địa điểm (VD: Hồ Hoàn Kiếm, Hà Nội)", text: $app.watermark.customLocationName)
+                            TextField("Vĩ độ (VD: 21.02851)", text: $app.watermark.customLatitude)
+                                .keyboardType(.decimalPad)
+                            TextField("Kinh độ (VD: 105.85417)", text: $app.watermark.customLongitude)
+                                .keyboardType(.decimalPad)
+                            DatePicker("Ngày & Giờ chụp", selection: $app.watermark.customDate)
+                        }
+                    }
+                }
+                .navigationTitle("Thiết bị & Vị trí")
+                .toolbar {
+                    Button("Xong") { showStampSheet = false }
+                }
+            }
+            .presentationDetents([.medium, .large])
         }
         .sheet(isPresented: $showFormatSheet) {
             VStack(spacing: 16) {

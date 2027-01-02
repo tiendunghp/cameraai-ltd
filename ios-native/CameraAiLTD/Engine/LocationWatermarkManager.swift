@@ -60,6 +60,32 @@ final class LocationWatermarkManager: NSObject, ObservableObject, CLLocationMana
         manager.stopUpdatingLocation()
     }
 
+    func effectiveLocationName(config: WatermarkConfig) -> String {
+        if config.useCustomStamp && !config.customLocationName.trimmingCharacters(in: .whitespaces).isEmpty {
+            return config.customLocationName.trimmingCharacters(in: .whitespaces)
+        }
+        return locationName
+    }
+
+    func effectiveCoordinates(config: WatermarkConfig) -> String {
+        if config.useCustomStamp,
+           let lat = Double(config.customLatitude.trimmingCharacters(in: .whitespaces)),
+           let lon = Double(config.customLongitude.trimmingCharacters(in: .whitespaces)),
+           abs(lat) <= 90, abs(lon) <= 180 {
+            let latDir = lat >= 0 ? "N" : "S"
+            let lonDir = lon >= 0 ? "E" : "W"
+            return String(format: "%.5f°%@, %.5f°%@", abs(lat), latDir, abs(lon), lonDir)
+        }
+        return formattedCoordinates
+    }
+
+    func effectiveDateTime(config: WatermarkConfig) -> String {
+        if config.useCustomStamp {
+            return Self.dateTimeFormatter.string(from: config.customDate)
+        }
+        return formattedDateTime
+    }
+
     var formattedCoordinates: String {
         guard let c = coordinate else { return "GPS đang tìm tín hiệu..." }
         let latDir = c.latitude >= 0 ? "N" : "S"
@@ -143,6 +169,13 @@ final class LocationWatermarkManager: NSObject, ObservableObject, CLLocationMana
             let pad = size.width * 0.036
             let fontSize = max(14, size.width * 0.024)
 
+            let activeDateTime = effectiveDateTime(config: config)
+            let activeLocation = effectiveLocationName(config: config)
+            let activeCoords = effectiveCoordinates(config: config)
+            let deviceTitle = config.customDeviceName.trimmingCharacters(in: .whitespaces).isEmpty
+                ? "CameraAi.LTD"
+                : config.customDeviceName.trimmingCharacters(in: .whitespaces)
+
             if isLeicaBar {
                 cg.setFillColor(UIColor(red: 0.04, green: 0.04, blue: 0.05, alpha: 1).cgColor)
                 cg.fill(CGRect(x: 0, y: size.height, width: size.width, height: barHeight))
@@ -155,7 +188,10 @@ final class LocationWatermarkManager: NSObject, ObservableObject, CLLocationMana
                     .font: UIFont.monospacedSystemFont(ofSize: fontSize * 0.78, weight: .semibold),
                     .foregroundColor: UIColor(red: 0.96, green: 0.72, blue: 0.18, alpha: 1)
                 ]
-                "CameraAi.LTD".draw(at: CGPoint(x: pad, y: size.height + barHeight * 0.2), withAttributes: titleAttrs)
+                (config.showDeviceName ? "\(deviceTitle) • CameraAi.LTD" : "CameraAi.LTD").draw(
+                    at: CGPoint(x: pad, y: size.height + barHeight * 0.2),
+                    withAttributes: titleAttrs
+                )
                 if config.showProfileBadge {
                     "\(profile.brand.rawValue.uppercased()) • \(profile.name)".draw(
                         at: CGPoint(x: pad, y: size.height + barHeight * 0.54),
@@ -168,7 +204,7 @@ final class LocationWatermarkManager: NSObject, ObservableObject, CLLocationMana
                     .foregroundColor: UIColor(white: 0.85, alpha: 1)
                 ]
                 var topRightParts = ["\(lensLabel) • \(shutter) • ISO \(iso)"]
-                if config.showDateTime { topRightParts.append(formattedDateTime) }
+                if config.showDateTime { topRightParts.append(activeDateTime) }
                 let metaRight = topRightParts.joined(separator: "  |  ")
                 let metaSize = metaRight.size(withAttributes: rightAttrs)
                 metaRight.draw(
@@ -177,8 +213,8 @@ final class LocationWatermarkManager: NSObject, ObservableObject, CLLocationMana
                 )
 
                 var bottomRightParts: [String] = []
-                if config.showLocationName { bottomRightParts.append(locationName) }
-                if config.showCoordinates { bottomRightParts.append(formattedCoordinates) }
+                if config.showLocationName { bottomRightParts.append(activeLocation) }
+                if config.showCoordinates { bottomRightParts.append(activeCoords) }
                 if !bottomRightParts.isEmpty {
                     let locRight = bottomRightParts.joined(separator: " • ")
                     let locSize = locRight.size(withAttributes: rightAttrs)
@@ -189,9 +225,10 @@ final class LocationWatermarkManager: NSObject, ObservableObject, CLLocationMana
                 }
             } else {
                 var lines: [String] = []
-                if config.showDateTime { lines.append(formattedDateTime) }
-                if config.showLocationName { lines.append(locationName) }
-                if config.showCoordinates { lines.append("GPS \(formattedCoordinates)") }
+                if config.showDeviceName { lines.append("📷 \(deviceTitle)") }
+                if config.showDateTime { lines.append(activeDateTime) }
+                if config.showLocationName { lines.append(activeLocation) }
+                if config.showCoordinates { lines.append("GPS \(activeCoords)") }
                 if config.showProfileBadge {
                     lines.append("\(profile.brand.rawValue) \(profile.name) • \(lensLabel) • \(shutter) • ISO \(iso)")
                 }

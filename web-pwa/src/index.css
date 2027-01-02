@@ -31,10 +31,20 @@ body,
   height: 100dvh;
   background: #000000;
   color: var(--text-primary);
-  font-family: -apple-system, BlinkMacSystemFont, "SF Pro Display", "SF Pro Text", "Inter", system-ui, sans-serif;
+  font-family: "Be Vietnam Pro", -apple-system, BlinkMacSystemFont, "SF Pro Text", "SF Pro Display", system-ui, sans-serif;
+  font-feature-settings: "kern" 1, "liga" 1;
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+  text-rendering: optimizeLegibility;
+  line-height: 1.35;
   overflow: hidden;
   overscroll-behavior: none;
   -webkit-touch-callout: none;
+}
+
+button,
+input {
+  font-family: inherit;
 }
 
 /* Mobile phone frame presentation on desktop, edge-to-edge on iPhone */
@@ -133,7 +143,7 @@ body,
 
 .mono-num {
   font-variant-numeric: tabular-nums;
-  font-family: "SF Mono", ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  font-family: "JetBrains Mono", "SF Mono", ui-monospace, SFMono-Regular, Menlo, monospace;
 }
 
 input[type="text"],

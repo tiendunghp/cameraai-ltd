@@ -19,9 +19,16 @@ const DEFAULT_SETTINGS: AppSettings = {
     showCoordinates: true,
     showLocationName: true,
     showDateTime: true,
+    showDeviceName: true,
     showProfileBadge: true,
     showExif: true,
-    style: 'minimal-hud'
+    style: 'minimal-hud',
+    customDeviceName: 'iPhone 11 Pro Max',
+    useCustomStamp: false,
+    customLocationName: '',
+    customLatitude: '',
+    customLongitude: '',
+    customDateTime: ''
   },
   aiCloudProvider: 'local',
   geminiApiKey: '',
@@ -37,7 +44,14 @@ export default function App() {
   const [settings, setSettings] = useState<AppSettings>(() => {
     try {
       const saved = localStorage.getItem(STORAGE_SETTINGS_KEY);
-      if (saved) return { ...DEFAULT_SETTINGS, ...JSON.parse(saved) };
+      if (saved) {
+        const parsed = JSON.parse(saved);
+        return {
+          ...DEFAULT_SETTINGS,
+          ...parsed,
+          watermark: { ...DEFAULT_SETTINGS.watermark, ...(parsed.watermark || {}) }
+        };
+      }
     } catch {
       // Bỏ qua lỗi bộ nhớ cục bộ
     }
@@ -85,6 +99,9 @@ export default function App() {
           }}
           onOpenGallery={() => setShowGallery(true)}
           onOpenSettings={() => setShowSettings(true)}
+          onUpdateWatermark={(nextWatermark) =>
+            setSettings((s) => ({ ...s, watermark: nextWatermark }))
+          }
           onToggleHistogram={() =>
             setSettings((s) => ({ ...s, showHistogram: !s.showHistogram }))
           }
@@ -115,6 +132,7 @@ export default function App() {
         {showSettings && (
           <SettingsSheet
             settings={settings}
+            geo={geo}
             onChange={setSettings}
             onClose={() => setShowSettings(false)}
           />
